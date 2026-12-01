@@ -23,6 +23,10 @@ BIN_NAME="hostvds-com-mcp"
 # release first. Filled in by the release pipeline; keep the markers.
 # @@RELEASES_BEGIN@@
 RELEASES='
+v0.1.2 hostvds-com-mcp-v0.1.2-macos-universal.tar.gz 4f18ac86bbaa0626cb89bbfc00bd3845762572619c8b3a9f816098478d59d96f https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.2/hostvds-com-mcp-v0.1.2-macos-universal.tar.gz
+v0.1.2 hostvds-com-mcp-v0.1.2-linux-x86_64.tar.gz ec6a6d59d85cafe7322f332108d30998a6576a68199bba8f3a07a078f4ee4f63 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.2/hostvds-com-mcp-v0.1.2-linux-x86_64.tar.gz
+v0.1.2 hostvds-com-mcp-v0.1.2-linux-aarch64.tar.gz 7d34e1bed7bccf6ba8ea186342b86ccc4b49c8b32088a0ac4f63847d7d6d73d3 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.2/hostvds-com-mcp-v0.1.2-linux-aarch64.tar.gz
+v0.1.2 SHA256SUMS - https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.2/SHA256SUMS
 v0.1.1 hostvds-com-mcp-v0.1.1-macos-universal.tar.gz c8bfc5abb3511774d1c839c98848803056e8baf0010e1adc4d90c297ef1f33ce https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.1/hostvds-com-mcp-v0.1.1-macos-universal.tar.gz
 v0.1.1 hostvds-com-mcp-v0.1.1-linux-x86_64.tar.gz 526541bbd49cc906f68750ef1cf211c2cb4ea24c3582236463f23a6c7421b52b https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.1/hostvds-com-mcp-v0.1.1-linux-x86_64.tar.gz
 v0.1.1 hostvds-com-mcp-v0.1.1-linux-aarch64.tar.gz 323135892ec4e7ac0bdab315c647d97f1748e4aed19dd229879127fb27d8e475 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.1.1/hostvds-com-mcp-v0.1.1-linux-aarch64.tar.gz
