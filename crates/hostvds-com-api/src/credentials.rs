@@ -65,6 +65,10 @@ pub struct OpenStackCredentials {
     user_domain: String,
     #[serde(default)]
     project_domain: String,
+    /// Регион профиля: пустой — маршрут по умолчанию фронта, заданный — выбор
+    /// public-эндпоинтов из сервис-каталога токена.
+    #[serde(default)]
+    region: String,
 }
 
 impl OpenStackCredentials {
@@ -81,7 +85,14 @@ impl OpenStackCredentials {
             project: project.into(),
             user_domain: user_domain.into(),
             project_domain: project_domain.into(),
+            region: String::new(),
         }
+    }
+
+    /// Задаёт регион профиля (строитель поверх [`OpenStackCredentials::new`]).
+    pub fn with_region(mut self, region: impl Into<String>) -> Self {
+        self.region = region.into();
+        self
     }
 
     /// Логин облака (имя пользователя Keystone).
@@ -120,6 +131,11 @@ impl OpenStackCredentials {
         } else {
             &self.project_domain
         }
+    }
+
+    /// Регион профиля: заданный или пустая строка (маршрут по умолчанию).
+    pub fn region(&self) -> &str {
+        &self.region
     }
 
     /// Секреты текущего запроса: пароль и логин — в тексты ошибок они попадают
@@ -307,6 +323,23 @@ mod tests {
         assert_eq!(format!("{credentials}"), "***");
         assert_eq!(credentials.login(), "tester");
         assert_eq!(credentials.password(), "test-password-LEAKCHECK-1");
+    }
+
+    #[test]
+    fn region_round_trip_and_legacy_records() {
+        // Регион задаётся строителем и сериализуется вместе с остальными полями.
+        let credentials =
+            OpenStackCredentials::new("hostvds-1", "pw", "", "", "").with_region("asia-east1");
+        assert_eq!(credentials.region(), "asia-east1");
+        let stored = serde_json::to_string(&credentials).unwrap();
+        assert!(stored.contains("asia-east1"), "{stored}");
+        let parsed: OpenStackCredentials = serde_json::from_str(&stored).unwrap();
+        assert_eq!(parsed.region(), "asia-east1");
+
+        // Записи без региона (старый формат) разбираются с пустым регионом.
+        let legacy: OpenStackCredentials =
+            serde_json::from_str(r#"{"login":"u","password":"p"}"#).unwrap();
+        assert_eq!(legacy.region(), "");
     }
 
     #[test]

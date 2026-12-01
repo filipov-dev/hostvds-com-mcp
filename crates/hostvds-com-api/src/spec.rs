@@ -84,6 +84,17 @@ impl Api {
             Self::Image => "image",
         }
     }
+
+    /// Тип службы в сервис-каталоге Keystone (поле `type` записи каталога).
+    pub fn service_type(self) -> &'static str {
+        match self {
+            Self::Identity => "identity",
+            Self::Compute => "compute",
+            Self::Volume => "volumev3",
+            Self::Network => "network",
+            Self::Image => "image",
+        }
+    }
 }
 
 /// Где передаётся параметр операции.

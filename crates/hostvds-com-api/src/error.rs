@@ -52,6 +52,11 @@ pub enum OpenStackError {
     /// Путь запроса вне пути-шаблона операции: произвольные пути облака запрещены.
     #[error("only operation paths of the snapshot are allowed, got `{0}`")]
     InvalidPath(String),
+
+    /// Регион профиля не найден в сервис-каталоге проекта: каталог не содержит
+    /// public-эндпоинта ни одной службы этого региона.
+    #[error("region `{0}` is not in the project service catalog")]
+    UnknownRegion(String),
 }
 
 /// Тело не-2xx в тексте ошибки: не длиннее [`MAX_ERROR_BODY_BYTES`], обрезка идёт по

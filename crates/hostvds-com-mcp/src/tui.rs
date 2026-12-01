@@ -226,8 +226,13 @@ async fn ask_and_check_credentials(
         .ask("Project domain [empty = Default]: ")?
         .trim()
         .to_owned();
+    let region = ui
+        .ask("Region (for example asia-east1 or eu-west2) [empty = the default cluster]: ")?
+        .trim()
+        .to_owned();
     let credentials =
-        OpenStackCredentials::new(login, password, project, user_domain, project_domain);
+        OpenStackCredentials::new(login, password, project, user_domain, project_domain)
+            .with_region(region);
     // Проверочный вход с учётными данными только в памяти: до успеха пароль не попадает
     // ни в системное хранилище, ни на диск.
     ui.say("Checking the sign-in against the cloud...");
@@ -562,6 +567,7 @@ mod tests {
             PROJECT.to_owned(), // проект
             String::new(),      // домен пользователя — Default
             String::new(),      // домен проекта — Default
+            String::new(),      // регион — кластер по умолчанию
         ]
     }
 
@@ -687,6 +693,7 @@ mod tests {
             String::new(), // проект пустой → логин
             String::new(),
             String::new(),
+            String::new(),  // регион — кластер по умолчанию
             "1".to_owned(), // read
             "q".to_owned(),
         ];

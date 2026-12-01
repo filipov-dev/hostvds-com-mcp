@@ -44,6 +44,8 @@ pub struct OpenStackClient {
     max_response_bytes: usize,
     /// Токен API: кэш между вызовами, `None` — войти при следующем вызове.
     token: Mutex<Option<String>>,
+    /// Сервис-каталог из тела ответа входа: службы с эндпоинтами и регионами.
+    catalog: Mutex<Option<Value>>,
 }
 
 impl OpenStackClient {
@@ -85,6 +87,7 @@ impl OpenStackClient {
             profile,
             max_response_bytes,
             token: Mutex::new(None),
+            catalog: Mutex::new(None),
         })
     }
 
@@ -104,7 +107,8 @@ impl OpenStackClient {
         loop {
             let token = self.ensure_token(&credentials).await?;
             let secrets = self.secrets(&credentials, Some(&token));
-            let request = self.build_request(api, method, path, query, body, &token)?;
+            let url = self.request_url(api, path, &credentials)?;
+            let request = self.build_request_at(url, method, query, body, &token)?;
             let response = self
                 .http
                 .execute(request)
@@ -160,6 +164,26 @@ impl OpenStackClient {
         let credentials = self.credentials()?;
         self.invalidate_token();
         self.ensure_token(&credentials).await.map(|_| ())
+    }
+
+    /// Сервис-каталог проекта из тела последнего ответа входа: службы с
+    /// эндпоинтами, регионами и интерфейсами. Кред в каталоге нет. Вход при
+    /// необходимости выполняется; каталог не разобран — ошибка сессии.
+    pub async fn service_catalog(&self) -> Result<Value, OpenStackError> {
+        let credentials = self.credentials()?;
+        self.ensure_token(&credentials).await?;
+        self.catalog
+            .lock()
+            .map_err(|_| OpenStackError::Network("the catalog cache is poisoned".to_owned()))?
+            .clone()
+            .ok_or(OpenStackError::SessionExpired)
+    }
+
+    /// Текущий токен API: вход при необходимости. Токен не покидает процесс,
+    /// утилита для прямой работы с каталогом и сырыми эндпоинтами.
+    pub async fn auth_token(&self) -> Result<String, OpenStackError> {
+        let credentials = self.credentials()?;
+        self.ensure_token(&credentials).await
     }
 
     /// Проверяет путь операции: только путь-шаблон из снимка, без остатка
@@ -242,6 +266,18 @@ impl OpenStackClient {
                 },
             });
         }
+        // Сервис-каталог из тела токена: службы с эндпоинтами и регионами.
+        // Кред в теле нет, хранить безопасно; не удалось разобрать — каталог
+        // просто не считается, вход остаётся успешным.
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(token_catalog) = value
+                .get("token")
+                .and_then(|token| token.get("catalog"))
+                .cloned()
+            && let Ok(mut cached) = self.catalog.lock()
+        {
+            *cached = Some(token_catalog);
+        }
         header_token.ok_or(OpenStackError::SessionExpired)
     }
 
@@ -293,17 +329,39 @@ impl OpenStackClient {
         format!("{}{}", self.base(api).trim_end_matches('/'), path)
     }
 
-    /// HTTP-запрос операции: метод, query и, для операций с телом, JSON.
-    fn build_request(
+    /// URL операции. Пустой регион профиля — маршрут по умолчанию фронта
+    /// (базовый адрес из снимка); заданный регион — public-эндпоинт службы из
+    /// сервис-каталога токена (`/регион/сервис/...`).
+    fn request_url(
         &self,
         api: Api,
-        method: HttpMethod,
         path: &str,
+        credentials: &OpenStackCredentials,
+    ) -> Result<String, OpenStackError> {
+        let region = credentials.region();
+        if region.is_empty() {
+            return Ok(self.url(api, path));
+        }
+        let catalog = self
+            .catalog
+            .lock()
+            .map_err(|_| OpenStackError::Network("the catalog cache is poisoned".to_owned()))?
+            .clone()
+            .ok_or(OpenStackError::SessionExpired)?;
+        let endpoint = find_public_endpoint(&catalog, api.service_type(), region)
+            .ok_or_else(|| OpenStackError::UnknownRegion(region.to_owned()))?;
+        Ok(join_endpoint_path(api, &endpoint, path))
+    }
+
+    /// HTTP-запрос по готовому URL: метод, query и, для операций с телом, JSON.
+    fn build_request_at(
+        &self,
+        url: String,
+        method: HttpMethod,
         query: &[(String, String)],
         body: Option<&Value>,
         token: &str,
     ) -> Result<reqwest::Request, OpenStackError> {
-        let url = self.url(api, path);
         let mut builder = match method {
             HttpMethod::Get => self.http.get(&url),
             HttpMethod::Post => self.http.post(&url),
@@ -425,6 +483,52 @@ fn error_message(value: &Value) -> Option<String> {
         });
     }
     None
+}
+
+/// Public-эндпоинт службы нужного региона из сервис-каталога; нет — `None`.
+fn find_public_endpoint(catalog: &Value, service_type: &str, region: &str) -> Option<String> {
+    for service in catalog.as_array()? {
+        if service.get("type").and_then(Value::as_str) != Some(service_type) {
+            continue;
+        }
+        for endpoint in service.get("endpoints").and_then(Value::as_array)? {
+            if endpoint.get("interface").and_then(Value::as_str) == Some("public")
+                && endpoint.get("region").and_then(Value::as_str) == Some(region)
+            {
+                return endpoint
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .map(|url| url.trim_end_matches('/').to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Адрес операции на эндпоинте каталога. Эндпоинты compute и volume уже несут
+/// версию и идентификатор проекта (`/v2.1/<проект>`, `/v3/<проект>`), поэтому
+/// сегмент версии из пути операции снимается; у network и image эндпоинт —
+/// корень службы, путь операции добавляется целиком.
+fn join_endpoint_path(api: Api, endpoint: &str, path: &str) -> String {
+    let trimmed = path.trim_start_matches('/');
+    let strip_version = matches!(api, Api::Compute | Api::Volume)
+        && trimmed
+            .split_once('/')
+            .is_some_and(|(first, _)| version_segment(first));
+    if strip_version {
+        let rest = trimmed
+            .split_once('/')
+            .map(|(_, rest)| rest)
+            .unwrap_or(trimmed);
+        return format!("{}/{}", endpoint.trim_end_matches('/'), rest);
+    }
+    format!("{}/{}", endpoint.trim_end_matches('/'), trimmed)
+}
+
+/// Похож ли сегмент пути на версию (`v2.1`, `v3`, `v2.0`).
+fn version_segment(segment: &str) -> bool {
+    let digits = segment.strip_prefix('v').unwrap_or_default();
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
 #[cfg(test)]
@@ -939,6 +1043,169 @@ mod tests {
             Some("glance failed".to_owned())
         );
         assert_eq!(error_message(&json!({"servers": []})), None);
+    }
+
+    #[tokio::test]
+    async fn region_profile_resolves_endpoint_from_catalog() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        // Вход возвращает токен и каталог с region-prefixed compute-URL.
+        Mock::given(method("POST"))
+            .and(path("/v3/auth/tokens"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body = String::from_utf8_lossy(&req.body).into_owned();
+                assert!(body.contains(LOGIN), "{body}");
+                ResponseTemplate::new(201)
+                    .append_header("X-Subject-Token", TOKEN)
+                    .set_body_json(json!({
+                        "token": {
+                            "catalog": [{
+                                "type": "compute",
+                                "endpoints": [{
+                                    "interface": "public",
+                                    "region": "r1",
+                                    "url": format!("{uri}/r1/compute/v2.1/PROJ")
+                                }]
+                            }]
+                        }
+                    }))
+            })
+            .mount(&server)
+            .await;
+        // Запрос серверов уходит в region-prefixed URL с версионным сегментом,
+        // снятым из пути операции.
+        Mock::given(method("GET"))
+            .and(path("/r1/compute/v2.1/PROJ/servers/detail"))
+            .and(header("x-auth-token", TOKEN))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"servers": [{"id": "S1"}]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let store = Arc::new(InMemoryStore::new());
+        store
+            .save(
+                "default",
+                &OpenStackCredentials::new(LOGIN, PASSWORD, PROJECT, "", "").with_region("r1"),
+            )
+            .unwrap();
+        let client =
+            OpenStackClient::new(bases(&server), store, "default".to_owned(), 1024 * 1024).unwrap();
+        let result = client
+            .call(
+                Api::Compute,
+                HttpMethod::Get,
+                "/v2.1/servers/detail",
+                &[],
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["servers"][0]["id"], json!("S1"));
+    }
+
+    #[tokio::test]
+    async fn unknown_region_is_reported_without_request() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        // Вход с каталогом: региона nowhere в нём нет.
+        Mock::given(method("POST"))
+            .and(path("/v3/auth/tokens"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body = String::from_utf8_lossy(&req.body).into_owned();
+                assert!(body.contains(LOGIN), "{body}");
+                ResponseTemplate::new(201)
+                    .append_header("X-Subject-Token", TOKEN)
+                    .set_body_json(json!({
+                        "token": {"catalog": [{"type": "compute", "endpoints": [
+                            {"interface": "public", "region": "r1",
+                             "url": format!("{uri}/r1/compute/v2.1/PROJ")}
+                        ]}]}
+                    }))
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2.1/servers/detail"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let store = Arc::new(InMemoryStore::new());
+        store
+            .save(
+                "default",
+                &OpenStackCredentials::new(LOGIN, PASSWORD, PROJECT, "", "").with_region("nowhere"),
+            )
+            .unwrap();
+        let client =
+            OpenStackClient::new(bases(&server), store, "default".to_owned(), 1024 * 1024).unwrap();
+        let err = client
+            .call(
+                Api::Compute,
+                HttpMethod::Get,
+                "/v2.1/servers/detail",
+                &[],
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, OpenStackError::UnknownRegion(ref r) if r == "nowhere"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn join_endpoint_path_strips_version_for_compute_and_volume() {
+        let compute = "https://os-api.hostvds.com/asia-east1/compute/v2.1/PROJ";
+        assert_eq!(
+            join_endpoint_path(Api::Compute, compute, "/v2.1/servers/detail"),
+            "https://os-api.hostvds.com/asia-east1/compute/v2.1/PROJ/servers/detail"
+        );
+        let volume = "https://os-api.hostvds.com/asia-east1/volume/v3/PROJ";
+        assert_eq!(
+            join_endpoint_path(Api::Volume, volume, "/v3/volumes/detail"),
+            "https://os-api.hostvds.com/asia-east1/volume/v3/PROJ/volumes/detail"
+        );
+        // У network и image эндпоинт — корень службы: путь целиком.
+        let network = "https://os-api.hostvds.com/asia-east1/network/";
+        assert_eq!(
+            join_endpoint_path(Api::Network, network, "/v2.0/networks"),
+            "https://os-api.hostvds.com/asia-east1/network/v2.0/networks"
+        );
+        let image = "https://os-api.hostvds.com/asia-east1/image/";
+        assert_eq!(
+            join_endpoint_path(Api::Image, image, "/v2/images"),
+            "https://os-api.hostvds.com/asia-east1/image/v2/images"
+        );
+    }
+
+    #[test]
+    fn public_endpoint_is_found_by_service_and_region() {
+        let catalog = json!([
+            {"type": "compute", "endpoints": [
+                {"interface": "public", "region": "r1", "url": "https://x/r1/compute/v2.1/P"},
+                {"interface": "internal", "region": "r1", "url": "http://internal/"},
+                {"interface": "public", "region": "r2", "url": "https://x/r2/compute/v2.1/P"}
+            ]},
+            {"type": "volumev3", "endpoints": [
+                {"interface": "public", "region": "r1", "url": "https://x/r1/volume/v3/P"}
+            ]}
+        ]);
+        assert_eq!(
+            find_public_endpoint(&catalog, "compute", "r1").as_deref(),
+            Some("https://x/r1/compute/v2.1/P")
+        );
+        assert_eq!(
+            find_public_endpoint(&catalog, "volumev3", "r1").as_deref(),
+            Some("https://x/r1/volume/v3/P")
+        );
+        assert_eq!(find_public_endpoint(&catalog, "compute", "nope"), None);
+        assert_eq!(find_public_endpoint(&catalog, "image", "r1"), None);
     }
 
     #[tokio::test]

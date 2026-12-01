@@ -34,6 +34,9 @@ Notes for the agent:
 - A created server is in the `BUILD` state for a while; poll `servers-get` until \
   `ACTIVE`. After `servers-resize` the server needs `servers-resize-confirm` or \
   `servers-resize-revert`.
+- The profile pins a region (set in `hostvds-com-mcp ui`): tools see the servers \
+  of that region only. Servers in other regions of the same account need a profile \
+  with that region, because the region is part of the API endpoint URLs.
 - Errors are returned as `isError` results without credentials; a rejected login \
   means the credentials in `hostvds-com-mcp ui` should be re-entered.
 ";

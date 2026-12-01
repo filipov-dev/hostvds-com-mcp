@@ -21,8 +21,8 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "io-std"]
 toml = "1.2.0"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
-hostvds-com-api = { version = "0.1.1", path = "../hostvds-com-api" }
-hostvds-com-mcp-core = { version = "0.1.1", path = "../hostvds-com-mcp-core" }
+hostvds-com-api = { version = "0.1.2", path = "../hostvds-com-api" }
+hostvds-com-mcp-core = { version = "0.1.2", path = "../hostvds-com-mcp-core" }
 
 [dependencies.rmcp]
 version = "3.8.0"
