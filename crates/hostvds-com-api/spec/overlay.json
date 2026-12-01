@@ -1,0 +1,412 @@
+{
+  "toolsets": [
+    {
+      "slug": "servers",
+      "description": "Servers: list, card, create, delete, start, stop, reboot, rebuild, resize, flavors"
+    },
+    {
+      "slug": "console",
+      "description": "Server console: noVNC console URLs"
+    },
+    {
+      "slug": "ssh-keys",
+      "description": "SSH keypairs: list, register, delete"
+    },
+    {
+      "slug": "volumes",
+      "description": "Block-storage volumes: list, card, create, delete, attach, detach"
+    },
+    {
+      "slug": "snapshots",
+      "description": "Volume snapshots: list, card, create, delete"
+    },
+    {
+      "slug": "images",
+      "description": "Images available to the project: list and card"
+    },
+    {
+      "slug": "networks",
+      "description": "Private networks, subnets and ports: list, create, delete"
+    },
+    {
+      "slug": "routers",
+      "description": "Routers: list, create, delete, attach and detach subnets"
+    },
+    {
+      "slug": "floating-ips",
+      "description": "Floating IPs: list, allocate, release, associate"
+    },
+    {
+      "slug": "security-groups",
+      "description": "Security groups and their rules: list, create, delete"
+    }
+  ],
+  "operations": [
+    {
+      "func": "identity.token",
+      "toolset": null,
+      "access": "internal",
+      "confirm": false,
+      "summary": "Authenticate against Keystone and get an API token"
+    },
+
+    {
+      "func": "servers.list",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "List servers"
+    },
+    {
+      "func": "servers.get",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one server card"
+    },
+    {
+      "func": "servers.create",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a server"
+    },
+    {
+      "func": "servers.delete",
+      "toolset": "servers",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a server"
+    },
+    {
+      "func": "servers.start",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Start a server"
+    },
+    {
+      "func": "servers.stop",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Stop a server"
+    },
+    {
+      "func": "servers.reboot",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Reboot a server"
+    },
+    {
+      "func": "servers.rebuild",
+      "toolset": "servers",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Rebuild a server from an image"
+    },
+    {
+      "func": "servers.resize",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Resize a server to another flavor"
+    },
+    {
+      "func": "servers.resize-confirm",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Confirm a finished resize"
+    },
+    {
+      "func": "servers.resize-revert",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Revert a resize"
+    },
+    {
+      "func": "servers.console",
+      "toolset": "console",
+      "access": "read",
+      "confirm": false,
+      "summary": "Get a noVNC console URL for a server"
+    },
+    {
+      "func": "flavors.list",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "List flavors (server sizes)"
+    },
+
+    {
+      "func": "keypairs.list",
+      "toolset": "ssh-keys",
+      "access": "read",
+      "confirm": false,
+      "summary": "List SSH keypairs"
+    },
+    {
+      "func": "keypairs.create",
+      "toolset": "ssh-keys",
+      "access": "write",
+      "confirm": false,
+      "summary": "Register an SSH keypair"
+    },
+    {
+      "func": "keypairs.delete",
+      "toolset": "ssh-keys",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete an SSH keypair"
+    },
+
+    {
+      "func": "volumes.list",
+      "toolset": "volumes",
+      "access": "read",
+      "confirm": false,
+      "summary": "List volumes"
+    },
+    {
+      "func": "volumes.get",
+      "toolset": "volumes",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one volume card"
+    },
+    {
+      "func": "volumes.create",
+      "toolset": "volumes",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a volume"
+    },
+    {
+      "func": "volumes.delete",
+      "toolset": "volumes",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a volume"
+    },
+    {
+      "func": "volumes.attach",
+      "toolset": "volumes",
+      "access": "write",
+      "confirm": false,
+      "summary": "Attach a volume to a server"
+    },
+    {
+      "func": "volumes.detach",
+      "toolset": "volumes",
+      "access": "write",
+      "confirm": false,
+      "summary": "Detach a volume from its server"
+    },
+
+    {
+      "func": "snapshots.list",
+      "toolset": "snapshots",
+      "access": "read",
+      "confirm": false,
+      "summary": "List volume snapshots"
+    },
+    {
+      "func": "snapshots.get",
+      "toolset": "snapshots",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one snapshot card"
+    },
+    {
+      "func": "snapshots.create",
+      "toolset": "snapshots",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a volume snapshot"
+    },
+    {
+      "func": "snapshots.delete",
+      "toolset": "snapshots",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a volume snapshot"
+    },
+
+    {
+      "func": "images.list",
+      "toolset": "images",
+      "access": "read",
+      "confirm": false,
+      "summary": "List images"
+    },
+    {
+      "func": "images.get",
+      "toolset": "images",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one image card"
+    },
+
+    {
+      "func": "networks.list",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "List networks"
+    },
+    {
+      "func": "networks.create",
+      "toolset": "networks",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a private network"
+    },
+    {
+      "func": "networks.delete",
+      "toolset": "networks",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a private network"
+    },
+    {
+      "func": "subnets.list",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "List subnets"
+    },
+    {
+      "func": "subnets.create",
+      "toolset": "networks",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create an IPv4 subnet"
+    },
+    {
+      "func": "subnets.delete",
+      "toolset": "networks",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a subnet"
+    },
+    {
+      "func": "ports.list",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "List ports"
+    },
+
+    {
+      "func": "routers.list",
+      "toolset": "routers",
+      "access": "read",
+      "confirm": false,
+      "summary": "List routers"
+    },
+    {
+      "func": "routers.create",
+      "toolset": "routers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a router with an external gateway"
+    },
+    {
+      "func": "routers.delete",
+      "toolset": "routers",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a router"
+    },
+    {
+      "func": "routers.add-interface",
+      "toolset": "routers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Attach a subnet to a router"
+    },
+    {
+      "func": "routers.remove-interface",
+      "toolset": "routers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Detach a subnet from a router"
+    },
+
+    {
+      "func": "floatingips.list",
+      "toolset": "floating-ips",
+      "access": "read",
+      "confirm": false,
+      "summary": "List floating IPs"
+    },
+    {
+      "func": "floatingips.create",
+      "toolset": "floating-ips",
+      "access": "write",
+      "confirm": false,
+      "summary": "Allocate a floating IP"
+    },
+    {
+      "func": "floatingips.delete",
+      "toolset": "floating-ips",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Release a floating IP"
+    },
+    {
+      "func": "floatingips.associate",
+      "toolset": "floating-ips",
+      "access": "write",
+      "confirm": false,
+      "summary": "Associate a floating IP with a server port"
+    },
+
+    {
+      "func": "security-groups.list",
+      "toolset": "security-groups",
+      "access": "read",
+      "confirm": false,
+      "summary": "List security groups"
+    },
+    {
+      "func": "security-groups.create",
+      "toolset": "security-groups",
+      "access": "write",
+      "confirm": false,
+      "summary": "Create a security group"
+    },
+    {
+      "func": "security-groups.delete",
+      "toolset": "security-groups",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a security group"
+    },
+    {
+      "func": "security-rules.list",
+      "toolset": "security-groups",
+      "access": "read",
+      "confirm": false,
+      "summary": "List security group rules"
+    },
+    {
+      "func": "security-rules.create",
+      "toolset": "security-groups",
+      "access": "write",
+      "confirm": false,
+      "summary": "Add a rule to a security group"
+    },
+    {
+      "func": "security-rules.delete",
+      "toolset": "security-groups",
+      "access": "destructive",
+      "confirm": true,
+      "summary": "Delete a security group rule"
+    }
+  ]
+}

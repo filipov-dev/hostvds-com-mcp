@@ -1,0 +1,32 @@
+[package]
+name = "hostvds-com-api"
+description = "API облака hostvds.com (OpenStack): снимок спецификации, исполнитель запросов, учётные данные"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Secret Service в Linux — через zbus (чистый Rust): бинарник не линкуется с libdbus и
+# OpenSSL и собирается статически (musl). Синхронный API keyring можно вызывать из кода
+# внутри tokio-рантайма без взаимоблокировки.
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+# json — тела запросов и ответов; query — параметры list-операций; rustls без
+# OpenSSL — статическая сборка.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6.5"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

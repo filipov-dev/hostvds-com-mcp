@@ -1,0 +1,24 @@
+[package]
+name = "hostvds-com-mcp-core"
+description = "Transport-agnostic MCP tools for the hostvds.com cloud (OpenStack)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rmcp = { version = "3.8.0", default-features = false, features = ["server"] }
+serde.workspace = true
+serde_json.workspace = true
+# Реестр инструментов и инструкции агенту.
+tokio = { version = "1.54.1", features = ["sync", "macros", "rt-multi-thread"] }
+tracing.workspace = true
+hostvds-com-api = { version = "0.1.0", path = "../hostvds-com-api" }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6.5"
+
+[lints]
+workspace = true
