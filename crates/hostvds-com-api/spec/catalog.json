@@ -1,10 +1,10 @@
 {
   "apis": {
-    "identity": "https://os-api.hostvds.com",
-    "compute": "https://os-api.hostvds.com",
-    "volume": "https://os-api.hostvds.com",
-    "network": "https://os-api.hostvds.com",
-    "image": "https://os-api.hostvds.com"
+    "identity": "https://os-api.hostvds.com/identity",
+    "compute": "https://os-api.hostvds.com/compute",
+    "volume": "https://os-api.hostvds.com/volume",
+    "network": "https://os-api.hostvds.com/network",
+    "image": "https://os-api.hostvds.com/image"
   },
   "funcs": [
     {
@@ -15,17 +15,36 @@
       "params": [],
       "description": "Keystone v3 password authentication; the token comes in the X-Subject-Token header. Internal: used by the client, not a tool."
     },
-
     {
       "api": "compute",
       "name": "servers.list",
       "method": "GET",
       "path": "/v2.1/servers/detail",
       "params": [
-        {"name": "name", "location": "query", "required": false, "description": "Filter by server name (substring)"},
-        {"name": "status", "location": "query", "required": false, "description": "Filter by status: ACTIVE, BUILD, SHUTOFF, ERROR and so on"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "name",
+          "location": "query",
+          "required": false,
+          "description": "Filter by server name (substring)"
+        },
+        {
+          "name": "status",
+          "location": "query",
+          "required": false,
+          "description": "Filter by status: ACTIVE, BUILD, SHUTOFF, ERROR and so on"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List servers with details: id, name, status, addresses, flavor, image, key name, timestamps."
     },
@@ -35,7 +54,12 @@
       "method": "GET",
       "path": "/v2.1/servers/{server_id}",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
       "description": "One server card: full details including addresses, security groups and attached volumes."
     },
@@ -45,11 +69,39 @@
       "method": "POST",
       "path": "/v2.1/servers",
       "params": [
-        {"name": "name", "location": "body", "required": true, "type": "string", "description": "Server name"},
-        {"name": "image_id", "location": "body", "required": true, "description": "Image id from images-list"},
-        {"name": "flavor_id", "location": "body", "required": true, "description": "Flavor id from flavors-list"},
-        {"name": "key_name", "location": "body", "required": false, "type": "string", "description": "SSH keypair name from keypairs-list"},
-        {"name": "availability_zone", "location": "body", "required": false, "type": "string", "description": "Availability zone, for example ams1 or ams2"}
+        {
+          "name": "name",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Server name"
+        },
+        {
+          "name": "image_id",
+          "location": "body",
+          "required": true,
+          "description": "Image id from images-list"
+        },
+        {
+          "name": "flavor_id",
+          "location": "body",
+          "required": true,
+          "description": "Flavor id from flavors-list"
+        },
+        {
+          "name": "key_name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "SSH keypair name from keypairs-list"
+        },
+        {
+          "name": "availability_zone",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Availability zone, for example ams1 or ams2"
+        }
       ],
       "body_template": {
         "server": {
@@ -68,7 +120,12 @@
       "method": "DELETE",
       "path": "/v2.1/servers/{server_id}",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
       "description": "Delete a server: the instance and its local data are removed irreversibly."
     },
@@ -78,9 +135,16 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
-      "body_template": {"start": null},
+      "body_template": {
+        "start": null
+      },
       "description": "Start a stopped server."
     },
     {
@@ -89,9 +153,16 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
-      "body_template": {"stop": null},
+      "body_template": {
+        "stop": null
+      },
       "description": "Stop a running server (graceful ACPI shutdown)."
     },
     {
@@ -100,10 +171,25 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"},
-        {"name": "type", "location": "body", "required": true, "type": "string", "description": "Reboot type: SOFT (graceful) or HARD (power cycle)"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        },
+        {
+          "name": "type",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Reboot type: SOFT (graceful) or HARD (power cycle)"
+        }
       ],
-      "body_template": {"reboot": {"type": "type"}},
+      "body_template": {
+        "reboot": {
+          "type": "type"
+        }
+      },
       "description": "Reboot a server: SOFT is a graceful reboot, HARD imitates a power cycle."
     },
     {
@@ -112,12 +198,40 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"},
-        {"name": "image_id", "location": "body", "required": true, "description": "New image id from images-list"},
-        {"name": "name", "location": "body", "required": false, "type": "string", "description": "New server name; keep the old name when omitted"},
-        {"name": "key_name", "location": "body", "required": false, "type": "string", "description": "New SSH keypair name"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        },
+        {
+          "name": "image_id",
+          "location": "body",
+          "required": true,
+          "description": "New image id from images-list"
+        },
+        {
+          "name": "name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "New server name; keep the old name when omitted"
+        },
+        {
+          "name": "key_name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "New SSH keypair name"
+        }
       ],
-      "body_template": {"rebuild": {"imageRef": "image_id", "name": "name", "key_name": "key_name"}},
+      "body_template": {
+        "rebuild": {
+          "imageRef": "image_id",
+          "name": "name",
+          "key_name": "key_name"
+        }
+      },
       "description": "Rebuild a server: reinstall it from an image; all data on the server is lost."
     },
     {
@@ -126,10 +240,24 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"},
-        {"name": "flavor_id", "location": "body", "required": true, "description": "Target flavor id from flavors-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        },
+        {
+          "name": "flavor_id",
+          "location": "body",
+          "required": true,
+          "description": "Target flavor id from flavors-list"
+        }
       ],
-      "body_template": {"resize": {"flavorRef": "flavor_id"}},
+      "body_template": {
+        "resize": {
+          "flavorRef": "flavor_id"
+        }
+      },
       "description": "Resize a server to another flavor; the server enters the VERIFY_RESIZE state."
     },
     {
@@ -138,9 +266,16 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
-      "body_template": {"confirmResize": null},
+      "body_template": {
+        "confirmResize": null
+      },
       "description": "Confirm a finished resize: the new flavor becomes permanent."
     },
     {
@@ -149,9 +284,16 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
-      "body_template": {"revertResize": null},
+      "body_template": {
+        "revertResize": null
+      },
       "description": "Revert a resize: the server goes back to the previous flavor."
     },
     {
@@ -160,9 +302,20 @@
       "method": "POST",
       "path": "/v2.1/servers/{server_id}/action",
       "params": [
-        {"name": "server_id", "location": "path", "required": true, "description": "Server id from servers-list"}
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
       ],
-      "body_template": {"os-getVNCConsole": {"type": {"const": "novnc"}}},
+      "body_template": {
+        "os-getVNCConsole": {
+          "type": {
+            "const": "novnc"
+          }
+        }
+      },
       "description": "Get a noVNC console URL for the server."
     },
     {
@@ -171,12 +324,21 @@
       "method": "GET",
       "path": "/v2.1/flavors/detail",
       "params": [
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List flavors: id, name, vcpus, ram, disk."
     },
-
     {
       "api": "compute",
       "name": "keypairs.list",
@@ -191,10 +353,27 @@
       "method": "POST",
       "path": "/v2.1/os-keypairs",
       "params": [
-        {"name": "name", "location": "body", "required": true, "type": "string", "description": "Keypair name"},
-        {"name": "public_key", "location": "body", "required": false, "type": "string", "description": "An existing OpenSSH public key; when omitted the cloud generates a new keypair and returns the private key once"}
+        {
+          "name": "name",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Keypair name"
+        },
+        {
+          "name": "public_key",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "An existing OpenSSH public key; when omitted the cloud generates a new keypair and returns the private key once"
+        }
       ],
-      "body_template": {"keypair": {"name": "name", "public_key": "public_key"}},
+      "body_template": {
+        "keypair": {
+          "name": "name",
+          "public_key": "public_key"
+        }
+      },
       "description": "Register an SSH keypair. Without public_key the cloud generates a keypair and returns the private key in the response once; save it immediately."
     },
     {
@@ -203,21 +382,45 @@
       "method": "DELETE",
       "path": "/v2.1/os-keypairs/{keypair_name}",
       "params": [
-        {"name": "keypair_name", "location": "path", "required": true, "description": "Keypair name from keypairs-list"}
+        {
+          "name": "keypair_name",
+          "location": "path",
+          "required": true,
+          "description": "Keypair name from keypairs-list"
+        }
       ],
       "description": "Delete an SSH keypair from the project; servers keep running with their keys."
     },
-
     {
       "api": "volume",
       "name": "volumes.list",
       "method": "GET",
       "path": "/v3/volumes/detail",
       "params": [
-        {"name": "name", "location": "query", "required": false, "description": "Filter by volume name"},
-        {"name": "status", "location": "query", "required": false, "description": "Filter by status: available, in-use, error and so on"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "name",
+          "location": "query",
+          "required": false,
+          "description": "Filter by volume name"
+        },
+        {
+          "name": "status",
+          "location": "query",
+          "required": false,
+          "description": "Filter by status: available, in-use, error and so on"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List volumes with details: id, name, size, status, attachments."
     },
@@ -227,7 +430,12 @@
       "method": "GET",
       "path": "/v3/volumes/{volume_id}",
       "params": [
-        {"name": "volume_id", "location": "path", "required": true, "description": "Volume id from volumes-list"}
+        {
+          "name": "volume_id",
+          "location": "path",
+          "required": true,
+          "description": "Volume id from volumes-list"
+        }
       ],
       "description": "One volume card: full details including attachments."
     },
@@ -237,10 +445,34 @@
       "method": "POST",
       "path": "/v3/volumes",
       "params": [
-        {"name": "size", "location": "body", "required": true, "type": "integer", "description": "Volume size in GiB (a positive number)"},
-        {"name": "name", "location": "body", "required": false, "type": "string", "description": "Volume name"},
-        {"name": "description", "location": "body", "required": false, "type": "string", "description": "Volume description"},
-        {"name": "availability_zone", "location": "body", "required": false, "type": "string", "description": "Availability zone; keep the default when omitted"}
+        {
+          "name": "size",
+          "location": "body",
+          "required": true,
+          "type": "integer",
+          "description": "Volume size in GiB (a positive number)"
+        },
+        {
+          "name": "name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Volume name"
+        },
+        {
+          "name": "description",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Volume description"
+        },
+        {
+          "name": "availability_zone",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Availability zone; keep the default when omitted"
+        }
       ],
       "body_template": {
         "volume": {
@@ -258,7 +490,12 @@
       "method": "DELETE",
       "path": "/v3/volumes/{volume_id}",
       "params": [
-        {"name": "volume_id", "location": "path", "required": true, "description": "Volume id from volumes-list"}
+        {
+          "name": "volume_id",
+          "location": "path",
+          "required": true,
+          "description": "Volume id from volumes-list"
+        }
       ],
       "description": "Delete a volume; the data on it is removed irreversibly."
     },
@@ -268,11 +505,32 @@
       "method": "POST",
       "path": "/v3/volumes/{volume_id}/action",
       "params": [
-        {"name": "volume_id", "location": "path", "required": true, "description": "Volume id from volumes-list"},
-        {"name": "instance_uuid", "location": "body", "required": true, "description": "Server uuid from servers-list to attach to"},
-        {"name": "mountpoint", "location": "body", "required": false, "type": "string", "description": "Device inside the server, for example /dev/vdb; chosen automatically when omitted"}
+        {
+          "name": "volume_id",
+          "location": "path",
+          "required": true,
+          "description": "Volume id from volumes-list"
+        },
+        {
+          "name": "instance_uuid",
+          "location": "body",
+          "required": true,
+          "description": "Server uuid from servers-list to attach to"
+        },
+        {
+          "name": "mountpoint",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Device inside the server, for example /dev/vdb; chosen automatically when omitted"
+        }
       ],
-      "body_template": {"os-attach": {"instance_uuid": "instance_uuid", "mountpoint": "mountpoint"}},
+      "body_template": {
+        "os-attach": {
+          "instance_uuid": "instance_uuid",
+          "mountpoint": "mountpoint"
+        }
+      },
       "description": "Attach a volume to a server."
     },
     {
@@ -281,22 +539,50 @@
       "method": "POST",
       "path": "/v3/volumes/{volume_id}/action",
       "params": [
-        {"name": "volume_id", "location": "path", "required": true, "description": "Volume id from volumes-list"},
-        {"name": "attachment_id", "location": "body", "required": false, "description": "Attachment id from the volume card; the empty detach is used for legacy attachments"}
+        {
+          "name": "volume_id",
+          "location": "path",
+          "required": true,
+          "description": "Volume id from volumes-list"
+        },
+        {
+          "name": "attachment_id",
+          "location": "body",
+          "required": false,
+          "description": "Attachment id from the volume card; the empty detach is used for legacy attachments"
+        }
       ],
-      "body_template": {"os-detach": {"attachment_id": "attachment_id"}},
+      "body_template": {
+        "os-detach": {
+          "attachment_id": "attachment_id"
+        }
+      },
       "description": "Detach a volume from its server."
     },
-
     {
       "api": "volume",
       "name": "snapshots.list",
       "method": "GET",
       "path": "/v3/snapshots/detail",
       "params": [
-        {"name": "name", "location": "query", "required": false, "description": "Filter by snapshot name"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "name",
+          "location": "query",
+          "required": false,
+          "description": "Filter by snapshot name"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List volume snapshots with details: id, name, size, status, volume."
     },
@@ -306,7 +592,12 @@
       "method": "GET",
       "path": "/v3/snapshots/{snapshot_id}",
       "params": [
-        {"name": "snapshot_id", "location": "path", "required": true, "description": "Snapshot id from snapshots-list"}
+        {
+          "name": "snapshot_id",
+          "location": "path",
+          "required": true,
+          "description": "Snapshot id from snapshots-list"
+        }
       ],
       "description": "One snapshot card."
     },
@@ -316,10 +607,33 @@
       "method": "POST",
       "path": "/v3/snapshots",
       "params": [
-        {"name": "volume_id", "location": "body", "required": true, "description": "Volume id from volumes-list"},
-        {"name": "name", "location": "body", "required": false, "type": "string", "description": "Snapshot name"},
-        {"name": "description", "location": "body", "required": false, "type": "string", "description": "Snapshot description"},
-        {"name": "force", "location": "body", "required": false, "type": "boolean", "description": "true to snapshot a volume even when it is attached"}
+        {
+          "name": "volume_id",
+          "location": "body",
+          "required": true,
+          "description": "Volume id from volumes-list"
+        },
+        {
+          "name": "name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Snapshot name"
+        },
+        {
+          "name": "description",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Snapshot description"
+        },
+        {
+          "name": "force",
+          "location": "body",
+          "required": false,
+          "type": "boolean",
+          "description": "true to snapshot a volume even when it is attached"
+        }
       ],
       "body_template": {
         "snapshot": {
@@ -337,21 +651,45 @@
       "method": "DELETE",
       "path": "/v3/snapshots/{snapshot_id}",
       "params": [
-        {"name": "snapshot_id", "location": "path", "required": true, "description": "Snapshot id from snapshots-list"}
+        {
+          "name": "snapshot_id",
+          "location": "path",
+          "required": true,
+          "description": "Snapshot id from snapshots-list"
+        }
       ],
       "description": "Delete a snapshot; the saved state is removed irreversibly."
     },
-
     {
       "api": "image",
       "name": "images.list",
       "method": "GET",
       "path": "/v2/images",
       "params": [
-        {"name": "name", "location": "query", "required": false, "description": "Filter by image name"},
-        {"name": "status", "location": "query", "required": false, "description": "Filter by status: active, queued, deactivated and so on"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "name",
+          "location": "query",
+          "required": false,
+          "description": "Filter by image name"
+        },
+        {
+          "name": "status",
+          "location": "query",
+          "required": false,
+          "description": "Filter by status: active, queued, deactivated and so on"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List images available to the project: id, name, size, disk format, visibility."
     },
@@ -361,20 +699,39 @@
       "method": "GET",
       "path": "/v2/images/{image_id}",
       "params": [
-        {"name": "image_id", "location": "path", "required": true, "description": "Image id from images-list"}
+        {
+          "name": "image_id",
+          "location": "path",
+          "required": true,
+          "description": "Image id from images-list"
+        }
       ],
       "description": "One image card: full details including OS distribution tags."
     },
-
     {
       "api": "network",
       "name": "networks.list",
       "method": "GET",
       "path": "/v2.0/networks",
       "params": [
-        {"name": "name", "location": "query", "required": false, "description": "Filter by network name"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "name",
+          "location": "query",
+          "required": false,
+          "description": "Filter by network name"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List networks: id, name, status, subnets, external flag."
     },
@@ -384,10 +741,27 @@
       "method": "POST",
       "path": "/v2.0/networks",
       "params": [
-        {"name": "name", "location": "body", "required": true, "type": "string", "description": "Network name"},
-        {"name": "description", "location": "body", "required": false, "type": "string", "description": "Network description"}
+        {
+          "name": "name",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Network name"
+        },
+        {
+          "name": "description",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Network description"
+        }
       ],
-      "body_template": {"network": {"name": "name", "description": "description"}},
+      "body_template": {
+        "network": {
+          "name": "name",
+          "description": "description"
+        }
+      },
       "description": "Create a private network."
     },
     {
@@ -396,7 +770,12 @@
       "method": "DELETE",
       "path": "/v2.0/networks/{network_id}",
       "params": [
-        {"name": "network_id", "location": "path", "required": true, "description": "Network id from networks-list"}
+        {
+          "name": "network_id",
+          "location": "path",
+          "required": true,
+          "description": "Network id from networks-list"
+        }
       ],
       "description": "Delete a private network; its subnets and ports must not exist."
     },
@@ -406,9 +785,24 @@
       "method": "GET",
       "path": "/v2.0/subnets",
       "params": [
-        {"name": "network_id", "location": "query", "required": false, "description": "Filter by network id"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "network_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by network id"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List subnets: id, name, cidr, gateway, network."
     },
@@ -418,10 +812,33 @@
       "method": "POST",
       "path": "/v2.0/subnets",
       "params": [
-        {"name": "network_id", "location": "body", "required": true, "description": "Network id from networks-list"},
-        {"name": "cidr", "location": "body", "required": true, "type": "string", "description": "Subnet CIDR, for example 10.0.0.0/24 (IPv4)"},
-        {"name": "name", "location": "body", "required": false, "type": "string", "description": "Subnet name"},
-        {"name": "gateway_ip", "location": "body", "required": false, "type": "string", "description": "Gateway IP inside the CIDR"}
+        {
+          "name": "network_id",
+          "location": "body",
+          "required": true,
+          "description": "Network id from networks-list"
+        },
+        {
+          "name": "cidr",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Subnet CIDR, for example 10.0.0.0/24 (IPv4)"
+        },
+        {
+          "name": "name",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Subnet name"
+        },
+        {
+          "name": "gateway_ip",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Gateway IP inside the CIDR"
+        }
       ],
       "body_template": {
         "subnet": {
@@ -440,7 +857,12 @@
       "method": "DELETE",
       "path": "/v2.0/subnets/{subnet_id}",
       "params": [
-        {"name": "subnet_id", "location": "path", "required": true, "description": "Subnet id from subnets-list"}
+        {
+          "name": "subnet_id",
+          "location": "path",
+          "required": true,
+          "description": "Subnet id from subnets-list"
+        }
       ],
       "description": "Delete a subnet; its ports must not exist."
     },
@@ -450,22 +872,51 @@
       "method": "GET",
       "path": "/v2.0/ports",
       "params": [
-        {"name": "network_id", "location": "query", "required": false, "description": "Filter by network id"},
-        {"name": "device_id", "location": "query", "required": false, "description": "Filter by the id of the attached device (for example a server uuid)"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "network_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by network id"
+        },
+        {
+          "name": "device_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by the id of the attached device (for example a server uuid)"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List ports: id, name, network, fixed IPs, attached device."
     },
-
     {
       "api": "network",
       "name": "routers.list",
       "method": "GET",
       "path": "/v2.0/routers",
       "params": [
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List routers: id, name, status, external gateway info."
     },
@@ -475,13 +926,26 @@
       "method": "POST",
       "path": "/v2.0/routers",
       "params": [
-        {"name": "name", "location": "body", "required": true, "type": "string", "description": "Router name"},
-        {"name": "external_network_id", "location": "body", "required": true, "description": "External network id from networks-list (the network with the external flag) for the gateway"}
+        {
+          "name": "name",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Router name"
+        },
+        {
+          "name": "external_network_id",
+          "location": "body",
+          "required": true,
+          "description": "External network id from networks-list (the network with the external flag) for the gateway"
+        }
       ],
       "body_template": {
         "router": {
           "name": "name",
-          "external_gateway_info": {"network_id": "external_network_id"}
+          "external_gateway_info": {
+            "network_id": "external_network_id"
+          }
         }
       },
       "description": "Create a router with an external network gateway."
@@ -492,7 +956,12 @@
       "method": "DELETE",
       "path": "/v2.0/routers/{router_id}",
       "params": [
-        {"name": "router_id", "location": "path", "required": true, "description": "Router id from routers-list"}
+        {
+          "name": "router_id",
+          "location": "path",
+          "required": true,
+          "description": "Router id from routers-list"
+        }
       ],
       "description": "Delete a router; detach its interfaces first."
     },
@@ -502,10 +971,22 @@
       "method": "POST",
       "path": "/v2.0/routers/{router_id}/add_router_interface",
       "params": [
-        {"name": "router_id", "location": "path", "required": true, "description": "Router id from routers-list"},
-        {"name": "subnet_id", "location": "body", "required": true, "description": "Subnet id from subnets-list to attach to the router"}
+        {
+          "name": "router_id",
+          "location": "path",
+          "required": true,
+          "description": "Router id from routers-list"
+        },
+        {
+          "name": "subnet_id",
+          "location": "body",
+          "required": true,
+          "description": "Subnet id from subnets-list to attach to the router"
+        }
       ],
-      "body_template": {"subnet_id": "subnet_id"},
+      "body_template": {
+        "subnet_id": "subnet_id"
+      },
       "description": "Attach a subnet to a router: the subnet gets this router as its gateway."
     },
     {
@@ -514,24 +995,60 @@
       "method": "DELETE",
       "path": "/v2.0/routers/{router_id}/remove_router_interface",
       "params": [
-        {"name": "router_id", "location": "path", "required": true, "description": "Router id from routers-list"},
-        {"name": "subnet_id", "location": "body", "required": true, "description": "Subnet id from subnets-list to detach from the router"}
+        {
+          "name": "router_id",
+          "location": "path",
+          "required": true,
+          "description": "Router id from routers-list"
+        },
+        {
+          "name": "subnet_id",
+          "location": "body",
+          "required": true,
+          "description": "Subnet id from subnets-list to detach from the router"
+        }
       ],
-      "body_template": {"subnet_id": "subnet_id"},
+      "body_template": {
+        "subnet_id": "subnet_id"
+      },
       "description": "Detach a subnet from a router."
     },
-
     {
       "api": "network",
       "name": "floatingips.list",
       "method": "GET",
       "path": "/v2.0/floatingips",
       "params": [
-        {"name": "floating_network_id", "location": "query", "required": false, "description": "Filter by the external network id"},
-        {"name": "port_id", "location": "query", "required": false, "description": "Filter by the attached port id"},
-        {"name": "status", "location": "query", "required": false, "description": "Filter by status: ACTIVE, DOWN"},
-        {"name": "marker", "location": "query", "required": false, "description": "The id of the last item of the previous page"},
-        {"name": "limit", "location": "query", "required": false, "description": "Page size (a positive number)"}
+        {
+          "name": "floating_network_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by the external network id"
+        },
+        {
+          "name": "port_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by the attached port id"
+        },
+        {
+          "name": "status",
+          "location": "query",
+          "required": false,
+          "description": "Filter by status: ACTIVE, DOWN"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
       ],
       "description": "List floating IPs: id, address, network, attached port."
     },
@@ -541,9 +1058,25 @@
       "method": "POST",
       "path": "/v2.0/floatingips",
       "params": [
-        {"name": "floating_network_id", "location": "body", "required": true, "description": "External network id from networks-list to allocate from"},
-        {"name": "port_id", "location": "body", "required": false, "description": "Port id to attach the new floating IP to; omit to allocate unassigned"},
-        {"name": "fixed_ip_address", "location": "body", "required": false, "type": "string", "description": "The fixed IP of the port to attach to, when the port has several"}
+        {
+          "name": "floating_network_id",
+          "location": "body",
+          "required": true,
+          "description": "External network id from networks-list to allocate from"
+        },
+        {
+          "name": "port_id",
+          "location": "body",
+          "required": false,
+          "description": "Port id to attach the new floating IP to; omit to allocate unassigned"
+        },
+        {
+          "name": "fixed_ip_address",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "The fixed IP of the port to attach to, when the port has several"
+        }
       ],
       "body_template": {
         "floatingip": {
@@ -560,7 +1093,12 @@
       "method": "DELETE",
       "path": "/v2.0/floatingips/{floatingip_id}",
       "params": [
-        {"name": "floatingip_id", "location": "path", "required": true, "description": "Floating IP id from floatingips-list"}
+        {
+          "name": "floatingip_id",
+          "location": "path",
+          "required": true,
+          "description": "Floating IP id from floatingips-list"
+        }
       ],
       "description": "Release a floating IP; the address may be given to another project."
     },
@@ -570,9 +1108,25 @@
       "method": "PUT",
       "path": "/v2.0/floatingips/{floatingip_id}",
       "params": [
-        {"name": "floatingip_id", "location": "path", "required": true, "description": "Floating IP id from floatingips-list"},
-        {"name": "port_id", "location": "body", "required": true, "description": "Port id of the server to attach the floating IP to"},
-        {"name": "fixed_ip_address", "location": "body", "required": false, "type": "string", "description": "The fixed IP of the port to attach to, when the port has several"}
+        {
+          "name": "floatingip_id",
+          "location": "path",
+          "required": true,
+          "description": "Floating IP id from floatingips-list"
+        },
+        {
+          "name": "port_id",
+          "location": "body",
+          "required": true,
+          "description": "Port id of the server to attach the floating IP to"
+        },
+        {
+          "name": "fixed_ip_address",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "The fixed IP of the port to attach to, when the port has several"
+        }
       ],
       "body_template": {
         "floatingip": {
@@ -582,7 +1136,6 @@
       },
       "description": "Associate a floating IP with a server port."
     },
-
     {
       "api": "network",
       "name": "security-groups.list",
@@ -597,10 +1150,27 @@
       "method": "POST",
       "path": "/v2.0/security-groups",
       "params": [
-        {"name": "name", "location": "body", "required": true, "type": "string", "description": "Security group name"},
-        {"name": "description", "location": "body", "required": false, "type": "string", "description": "Security group description"}
+        {
+          "name": "name",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Security group name"
+        },
+        {
+          "name": "description",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Security group description"
+        }
       ],
-      "body_template": {"security_group": {"name": "name", "description": "description"}},
+      "body_template": {
+        "security_group": {
+          "name": "name",
+          "description": "description"
+        }
+      },
       "description": "Create a security group; add rules with security-rules-create."
     },
     {
@@ -609,7 +1179,12 @@
       "method": "DELETE",
       "path": "/v2.0/security-groups/{security_group_id}",
       "params": [
-        {"name": "security_group_id", "location": "path", "required": true, "description": "Security group id from security-groups-list"}
+        {
+          "name": "security_group_id",
+          "location": "path",
+          "required": true,
+          "description": "Security group id from security-groups-list"
+        }
       ],
       "description": "Delete a security group; servers must not reference it."
     },
@@ -619,8 +1194,18 @@
       "method": "GET",
       "path": "/v2.0/security-group-rules",
       "params": [
-        {"name": "security_group_id", "location": "query", "required": false, "description": "Filter by security group id"},
-        {"name": "direction", "location": "query", "required": false, "description": "Filter by direction: ingress or egress"}
+        {
+          "name": "security_group_id",
+          "location": "query",
+          "required": false,
+          "description": "Filter by security group id"
+        },
+        {
+          "name": "direction",
+          "location": "query",
+          "required": false,
+          "description": "Filter by direction: ingress or egress"
+        }
       ],
       "description": "List security group rules."
     },
@@ -630,13 +1215,54 @@
       "method": "POST",
       "path": "/v2.0/security-group-rules",
       "params": [
-        {"name": "security_group_id", "location": "body", "required": true, "description": "Security group id from security-groups-list"},
-        {"name": "direction", "location": "body", "required": true, "type": "string", "description": "Rule direction: ingress or egress"},
-        {"name": "ethertype", "location": "body", "required": true, "type": "string", "description": "IP version: IPv4 or IPv6"},
-        {"name": "protocol", "location": "body", "required": false, "type": "string", "description": "Protocol: tcp, udp or icmp; any protocol when omitted"},
-        {"name": "port_range_min", "location": "body", "required": false, "type": "integer", "description": "First port of the range (for tcp and udp)"},
-        {"name": "port_range_max", "location": "body", "required": false, "type": "integer", "description": "Last port of the range (for tcp and udp)"},
-        {"name": "remote_ip_prefix", "location": "body", "required": false, "type": "string", "description": "Source CIDR for ingress or destination CIDR for egress, for example 0.0.0.0/0"}
+        {
+          "name": "security_group_id",
+          "location": "body",
+          "required": true,
+          "description": "Security group id from security-groups-list"
+        },
+        {
+          "name": "direction",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "Rule direction: ingress or egress"
+        },
+        {
+          "name": "ethertype",
+          "location": "body",
+          "required": true,
+          "type": "string",
+          "description": "IP version: IPv4 or IPv6"
+        },
+        {
+          "name": "protocol",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Protocol: tcp, udp or icmp; any protocol when omitted"
+        },
+        {
+          "name": "port_range_min",
+          "location": "body",
+          "required": false,
+          "type": "integer",
+          "description": "First port of the range (for tcp and udp)"
+        },
+        {
+          "name": "port_range_max",
+          "location": "body",
+          "required": false,
+          "type": "integer",
+          "description": "Last port of the range (for tcp and udp)"
+        },
+        {
+          "name": "remote_ip_prefix",
+          "location": "body",
+          "required": false,
+          "type": "string",
+          "description": "Source CIDR for ingress or destination CIDR for egress, for example 0.0.0.0/0"
+        }
       ],
       "body_template": {
         "security_group_rule": {
@@ -657,7 +1283,12 @@
       "method": "DELETE",
       "path": "/v2.0/security-group-rules/{rule_id}",
       "params": [
-        {"name": "rule_id", "location": "path", "required": true, "description": "Rule id from security-rules-list"}
+        {
+          "name": "rule_id",
+          "location": "path",
+          "required": true,
+          "description": "Rule id from security-rules-list"
+        }
       ],
       "description": "Delete a security group rule."
     }

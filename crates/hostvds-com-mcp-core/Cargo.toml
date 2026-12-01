@@ -14,7 +14,7 @@ serde_json.workspace = true
 # Реестр инструментов и инструкции агенту.
 tokio = { version = "1.54.1", features = ["sync", "macros", "rt-multi-thread"] }
 tracing.workspace = true
-hostvds-com-api = { version = "0.1.0", path = "../hostvds-com-api" }
+hostvds-com-api = { version = "0.1.1", path = "../hostvds-com-api" }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

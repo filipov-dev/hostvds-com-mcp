@@ -253,8 +253,14 @@ mod tests {
     #[test]
     fn snapshot_loads() {
         let catalog = load_catalog();
-        assert_eq!(catalog.base_of(Api::Identity), "https://os-api.hostvds.com");
-        assert_eq!(catalog.base_of(Api::Compute), "https://os-api.hostvds.com");
+        assert_eq!(
+            catalog.base_of(Api::Identity),
+            "https://os-api.hostvds.com/identity"
+        );
+        assert_eq!(
+            catalog.base_of(Api::Compute),
+            "https://os-api.hostvds.com/compute"
+        );
         let token = catalog
             .funcs
             .iter()

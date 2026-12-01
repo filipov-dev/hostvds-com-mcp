@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "hostvds-com-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "keyring",
  "reqwest",
@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "hostvds-com-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "hostvds-com-mcp-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hostvds-com-api",
  "rmcp",
