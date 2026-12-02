@@ -8,6 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Стандартный каталог кэша для дискового кэша токена.
+dirs = "7.0.0"
 # Secret Service в Linux — через zbus (чистый Rust): бинарник не линкуется с libdbus и
 # OpenSSL и собирается статически (musl). Синхронный API keyring можно вызывать из кода
 # внутри tokio-рантайма без взаимоблокировки.
@@ -25,6 +27,7 @@ tracing.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+tempfile = "3.27.0"
 wiremock = "0.6.5"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 

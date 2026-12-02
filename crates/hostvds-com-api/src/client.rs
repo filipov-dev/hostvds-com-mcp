@@ -46,6 +46,10 @@ pub struct OpenStackClient {
     token: Mutex<Option<String>>,
     /// Сервис-каталог из тела ответа входа: службы с эндпоинтами и регионами.
     catalog: Mutex<Option<Value>>,
+    /// Срок действия токена из тела ответа входа (ISO 8601).
+    expires_at: Mutex<Option<String>>,
+    /// Файл дискового кэша токена; `None` — кэш на диске не ведётся.
+    token_cache: Option<std::path::PathBuf>,
 }
 
 impl OpenStackClient {
@@ -88,7 +92,16 @@ impl OpenStackClient {
             max_response_bytes,
             token: Mutex::new(None),
             catalog: Mutex::new(None),
+            expires_at: Mutex::new(None),
+            token_cache: None,
         })
+    }
+
+    /// Включает дисковый кэш токена: файл `path` с правами 0600, сбрасывается
+    /// при 401 и по сроку действия. Продакшен включает его, тесты нет.
+    pub fn with_token_cache(mut self, path: std::path::PathBuf) -> Self {
+        self.token_cache = Some(path);
+        self
     }
 
     /// Выполняет операцию службы облака; при потере токена один раз входит заново
@@ -209,26 +222,43 @@ impl OpenStackClient {
     ) -> Result<String, OpenStackError> {
         let base = self.base(Api::Identity);
         let url = format!("{}/v3/auth/tokens", base.trim_end_matches('/'));
-        let body = serde_json::json!({
-            "auth": {
-                "identity": {
-                    "methods": ["password"],
-                    "password": {
-                        "user": {
-                            "name": credentials.login(),
-                            "domain": {"name": credentials.user_domain()},
-                            "password": credentials.password(),
+        // Application credential - предвыданный и предвыданный по проектам
+        // идентификатор с секретом: scope в запросе не допускается, пароль
+        // не участвует. Парольный вход: scope на проект из кредов.
+        let body = if credentials.is_application() {
+            serde_json::json!({
+                "auth": {
+                    "identity": {
+                        "methods": ["application_credential"],
+                        "application_credential": {
+                            "id": credentials.application_id(),
+                            "secret": credentials.application_secret(),
                         }
                     }
-                },
-                "scope": {
-                    "project": {
-                        "name": credentials.project(),
-                        "domain": {"name": credentials.project_domain()},
+                }
+            })
+        } else {
+            serde_json::json!({
+                "auth": {
+                    "identity": {
+                        "methods": ["password"],
+                        "password": {
+                            "user": {
+                                "name": credentials.login(),
+                                "domain": {"name": credentials.user_domain()},
+                                "password": credentials.password(),
+                            }
+                        }
+                    },
+                    "scope": {
+                        "project": {
+                            "name": credentials.project(),
+                            "domain": {"name": credentials.project_domain()},
+                        }
                     }
                 }
-            }
-        });
+            })
+        };
         let secrets = self.secrets(credentials, None);
         let request = self
             .http
@@ -266,22 +296,31 @@ impl OpenStackClient {
                 },
             });
         }
-        // Сервис-каталог из тела токена: службы с эндпоинтами и регионами.
-        // Кред в теле нет, хранить безопасно; не удалось разобрать — каталог
-        // просто не считается, вход остаётся успешным.
+        // Сервис-каталог и срок действия из тела токена. Кред в теле нет,
+        // хранить безопасно; не удалось разобрать — данные просто не считаются,
+        // вход остаётся успешным.
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
-            && let Some(token_catalog) = value
-                .get("token")
-                .and_then(|token| token.get("catalog"))
-                .cloned()
-            && let Ok(mut cached) = self.catalog.lock()
+            && let Some(token) = value.get("token")
         {
-            *cached = Some(token_catalog);
+            if let Some(token_catalog) = token.get("catalog").cloned()
+                && let Ok(mut cached) = self.catalog.lock()
+            {
+                *cached = Some(token_catalog);
+            }
+            if let Some(expires_at) = token
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                && let Ok(mut cached) = self.expires_at.lock()
+            {
+                *cached = Some(expires_at);
+            }
         }
         header_token.ok_or(OpenStackError::SessionExpired)
     }
 
-    /// Токен из кэша или новый вход.
+    /// Токен из кэшей или новый вход: сначала память, затем дисковый кэш,
+    /// затем вход в облако с записью в оба.
     async fn ensure_token(
         &self,
         credentials: &OpenStackCredentials,
@@ -294,9 +333,30 @@ impl OpenStackClient {
         {
             return Ok(token);
         }
+        if let Some(path) = &self.token_cache
+            && let Some((token, expires_at)) = read_token_cache(path)
+            && !token_expired(&expires_at)
+        {
+            if let Ok(mut cached) = self.token.lock() {
+                *cached = Some(token.clone());
+            }
+            if let Ok(mut cached) = self.expires_at.lock() {
+                *cached = Some(expires_at);
+            }
+            return Ok(token);
+        }
         let token = self.authenticate(credentials).await?;
         if let Ok(mut cached) = self.token.lock() {
             *cached = Some(token.clone());
+        }
+        if let Some(path) = &self.token_cache
+            && let Some(expires_at) = self
+                .expires_at
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+        {
+            write_token_cache(path, &token, &expires_at);
         }
         Ok(token)
     }
@@ -304,6 +364,9 @@ impl OpenStackClient {
     fn invalidate_token(&self) {
         if let Ok(mut cached) = self.token.lock() {
             *cached = None;
+        }
+        if let Some(path) = &self.token_cache {
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -529,6 +592,83 @@ fn join_endpoint_path(api: Api, endpoint: &str, path: &str) -> String {
 fn version_segment(segment: &str) -> bool {
     let digits = segment.strip_prefix('v').unwrap_or_default();
     !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Каталог дискового кэша: переменная окружения (для тестов) или стандартный
+/// каталог кэша; внутри — подкаталог сервера.
+pub fn token_cache_dir() -> Option<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("HOSTVDS_COM_MCP_CACHE_DIR") {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    dirs::cache_dir().map(|dir| dir.join("hostvds-com-mcp"))
+}
+
+/// Путь файла кэша токена профиля.
+pub fn token_cache_path(profile: &str) -> Option<std::path::PathBuf> {
+    token_cache_dir().map(|dir| dir.join(format!("token-{profile}.json")))
+}
+
+/// Читает файл кэша: `(токен, срок действия)`; повреждённый файл игнорируется.
+fn read_token_cache(path: &std::path::Path) -> Option<(String, String)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let token = value.get("token")?.as_str()?.to_owned();
+    let expires_at = value.get("expires_at")?.as_str()?.to_owned();
+    Some((token, expires_at))
+}
+
+/// Пишет файл кэша атомарно (tmp + переименование) с правами 0600 на Unix.
+fn write_token_cache(path: &std::path::Path, token: &str, expires_at: &str) {
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_ok()
+    {
+        let value = serde_json::json!({"token": token, "expires_at": expires_at});
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, value.to_string()).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+/// Токен истёк: срок действия из тела токена (ISO 8601 UTC) уже прошёл или
+/// истекает в ближайшую минуту; неразбираемая метка считается истёкшей.
+fn token_expired(expires_at: &str) -> bool {
+    let Some(epoch) = expires_at_epoch(expires_at) else {
+        return true;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    epoch <= now + 60
+}
+
+/// Эпоха ISO 8601 UTC (`2026-12-01T19:48:55.000000Z` или без долей).
+fn expires_at_epoch(iso: &str) -> Option<u64> {
+    let (date, time) = iso.split_once('T')?;
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: i64 = date.next()?.parse().ok()?;
+    let day: i64 = date.next()?.parse().ok()?;
+    let time = time.trim_end_matches('Z');
+    let time = time.split('.').next()?;
+    let mut time = time.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.parse().ok()?;
+    // Дни от эпохи по «григорианскому» алгоритму; високосность 400/100/4.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) as u64)
 }
 
 #[cfg(test)]
@@ -1181,6 +1321,114 @@ mod tests {
         assert_eq!(
             join_endpoint_path(Api::Image, image, "/v2/images"),
             "https://os-api.hostvds.com/asia-east1/image/v2/images"
+        );
+    }
+
+    #[test]
+    fn expires_at_epoch_parses_keystone_dates() {
+        // 2026-12-01T00:00:00Z = 1796083200.
+        assert_eq!(
+            expires_at_epoch("2026-12-01T00:00:00.000000Z"),
+            Some(1_796_083_200)
+        );
+        assert_eq!(
+            expires_at_epoch("2026-12-01T00:00:00Z"),
+            Some(1_796_083_200)
+        );
+        assert_eq!(expires_at_epoch("мусор"), None);
+    }
+
+    #[test]
+    fn token_cache_round_trip_and_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-zcode.json");
+        write_token_cache(&path, "TOKEN1", "2026-12-01T00:00:00.000000Z");
+        assert_eq!(
+            read_token_cache(&path),
+            Some((
+                "TOKEN1".to_owned(),
+                "2026-12-01T00:00:00.000000Z".to_owned()
+            ))
+        );
+        // Права на Unix — только владельцу.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "mode: {mode:o}");
+        }
+        // Истёкший срок — не годится для переиспользования.
+        assert!(token_expired("2020-01-01T00:00:00.000000Z"));
+        assert!(!token_expired("2999-01-01T00:00:00.000000Z"));
+        assert!(token_expired("мусор"));
+    }
+
+    #[tokio::test]
+    async fn disk_cache_is_reused_across_clients() {
+        let server = MockServer::start().await;
+        // Вход возвращает токен с далёким сроком: файл кэша должен записаться.
+        Mock::given(method("POST"))
+            .and(path("/v3/auth/tokens"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .append_header("X-Subject-Token", TOKEN)
+                    .set_body_json(json!({
+                        "token": {"expires_at": "2999-01-01T00:00:00.000000Z"}
+                    })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2.1/servers/detail"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"servers": []})))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("token-default.json");
+        let make_client = || {
+            let store = Arc::new(InMemoryStore::new());
+            store
+                .save(
+                    "default",
+                    &OpenStackCredentials::new(LOGIN, PASSWORD, PROJECT, "", ""),
+                )
+                .unwrap();
+            OpenStackClient::new(bases(&server), store, "default".to_owned(), 1024 * 1024)
+                .unwrap()
+                .with_token_cache(cache.clone())
+        };
+        let first = make_client();
+        first
+            .call(
+                Api::Compute,
+                HttpMethod::Get,
+                "/v2.1/servers/detail",
+                &[],
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(cache.exists(), "файл кэша не записан");
+        let requests_after_first = server.received_requests().await.unwrap().len();
+
+        // Второй клиент без памяти берёт токен с диска: новых входов нет.
+        let second = make_client();
+        second
+            .call(
+                Api::Compute,
+                HttpMethod::Get,
+                "/v2.1/servers/detail",
+                &[],
+                None,
+            )
+            .await
+            .unwrap();
+        // Второй клиент делает только вызов службы: вход один (из дискового кэша).
+        let requests = server.received_requests().await.unwrap().len();
+        assert_eq!(
+            requests,
+            requests_after_first + 1,
+            "второй клиент не должен входить заново"
         );
     }
 

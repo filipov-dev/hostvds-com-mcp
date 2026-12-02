@@ -7,11 +7,12 @@ lifecycle (Nova), block-storage volumes and snapshots (Cinder), networks, router
 floating IPs and security groups (Neutron), images (Glance) and the noVNC console.
 
 Toolsets:
-- `servers`: server list, card, create, delete, start, stop, reboot, rebuild, resize, flavors;
+- `servers`: server list, card, create, delete, start, stop, reboot, rebuild, resize, rescue, flavors;
 - `console`: noVNC console URLs for servers;
 - `ssh-keys`: SSH keypairs for servers;
 - `volumes`, `snapshots`: block storage and its backups;
 - `images`: images available to the project (ids for create/rebuild);
+- `metrics`: server metrics (cpu, memory and more) with measures for a period;
 - `networks`, `routers`, `floating-ips`, `security-groups`: private networks and addressing.
 
 Notes for the agent:
@@ -30,7 +31,10 @@ Notes for the agent:
   page) and `limit`.
 - Power actions change the server state immediately: confirm the intent with the \
   user before stopping or rebooting a server. `servers-rebuild` destroys all data \
-  on the server.
+  on the server; `servers-rescue` reboots the server into a repair environment \
+  (`servers-unrescue` brings it back).
+- Metrics tools read the region the profile is pinned to; pick the metric name \
+  from `metrics-list` and the period with `start`/`stop` (ISO 8601).
 - A created server is in the `BUILD` state for a while; poll `servers-get` until \
   `ACTIVE`. After `servers-resize` the server needs `servers-resize-confirm` or \
   `servers-resize-revert`.

@@ -209,13 +209,32 @@ async fn ask_and_check_credentials(
         }
         break value;
     };
-    let password = loop {
-        let value = ui.read_password("Cloud password (hidden input): ")?;
-        if value.is_empty() {
-            ui.say("The password must not be empty.");
-            continue;
-        }
-        break value;
+    // Application credential вместо пароля: идентификатор + секрет, scope в
+    // запросе входа не участвует. Без него — пароль.
+    let application_id = ui
+        .ask("Application credential ID [empty = password auth]: ")?
+        .trim()
+        .to_owned();
+    let (password, application_secret) = if application_id.is_empty() {
+        let password = loop {
+            let value = ui.read_password("Cloud password (hidden input): ")?;
+            if value.is_empty() {
+                ui.say("The password must not be empty.");
+                continue;
+            }
+            break value;
+        };
+        (password, String::new())
+    } else {
+        let secret = loop {
+            let value = ui.read_password("Application credential secret (hidden input): ")?;
+            if value.is_empty() {
+                ui.say("The secret must not be empty.");
+                continue;
+            }
+            break value;
+        };
+        (String::new(), secret)
     };
     let project = ui
         .ask("Project name [empty = the login]: ")?
@@ -232,7 +251,8 @@ async fn ask_and_check_credentials(
         .to_owned();
     let credentials =
         OpenStackCredentials::new(login, password, project, user_domain, project_domain)
-            .with_region(region);
+            .with_region(region)
+            .with_application_credential(application_id, application_secret);
     // Проверочный вход с учётными данными только в памяти: до успеха пароль не попадает
     // ни в системное хранилище, ни на диск.
     ui.say("Checking the sign-in against the cloud...");
@@ -564,6 +584,7 @@ mod tests {
     fn credential_answers() -> Vec<String> {
         vec![
             LOGIN.to_owned(),   // логин
+            String::new(),      // app credential не задан → вход по паролю
             PROJECT.to_owned(), // проект
             String::new(),      // домен пользователя — Default
             String::new(),      // домен проекта — Default
@@ -690,6 +711,7 @@ mod tests {
             "y".to_owned(),
             "work".to_owned(),
             LOGIN.to_owned(),
+            String::new(), // app credential не задан → вход по паролю
             String::new(), // проект пустой → логин
             String::new(),
             String::new(),

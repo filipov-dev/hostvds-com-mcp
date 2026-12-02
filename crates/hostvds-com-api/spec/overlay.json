@@ -39,6 +39,10 @@
     {
       "slug": "security-groups",
       "description": "Security groups and their rules: list, create, delete"
+    },
+    {
+      "slug": "metrics",
+      "description": "Server metrics: metric names and measures"
     }
   ],
   "operations": [
@@ -49,7 +53,6 @@
       "confirm": false,
       "summary": "Authenticate against Keystone and get an API token"
     },
-
     {
       "func": "servers.list",
       "toolset": "servers",
@@ -135,13 +138,26 @@
       "summary": "Get a noVNC console URL for a server"
     },
     {
+      "func": "servers.rescue",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Move a server to rescue mode"
+    },
+    {
+      "func": "servers.unrescue",
+      "toolset": "servers",
+      "access": "write",
+      "confirm": false,
+      "summary": "Move a server out of rescue mode"
+    },
+    {
       "func": "flavors.list",
       "toolset": "servers",
       "access": "read",
       "confirm": false,
       "summary": "List flavors (server sizes)"
     },
-
     {
       "func": "keypairs.list",
       "toolset": "ssh-keys",
@@ -163,7 +179,6 @@
       "confirm": true,
       "summary": "Delete an SSH keypair"
     },
-
     {
       "func": "volumes.list",
       "toolset": "volumes",
@@ -206,7 +221,6 @@
       "confirm": false,
       "summary": "Detach a volume from its server"
     },
-
     {
       "func": "snapshots.list",
       "toolset": "snapshots",
@@ -235,7 +249,6 @@
       "confirm": true,
       "summary": "Delete a volume snapshot"
     },
-
     {
       "func": "images.list",
       "toolset": "images",
@@ -250,7 +263,6 @@
       "confirm": false,
       "summary": "Show one image card"
     },
-
     {
       "func": "networks.list",
       "toolset": "networks",
@@ -300,7 +312,6 @@
       "confirm": false,
       "summary": "List ports"
     },
-
     {
       "func": "routers.list",
       "toolset": "routers",
@@ -336,7 +347,6 @@
       "confirm": false,
       "summary": "Detach a subnet from a router"
     },
-
     {
       "func": "floatingips.list",
       "toolset": "floating-ips",
@@ -365,7 +375,6 @@
       "confirm": false,
       "summary": "Associate a floating IP with a server port"
     },
-
     {
       "func": "security-groups.list",
       "toolset": "security-groups",
@@ -407,6 +416,20 @@
       "access": "destructive",
       "confirm": true,
       "summary": "Delete a security group rule"
+    },
+    {
+      "func": "metrics.list",
+      "toolset": "metrics",
+      "access": "read",
+      "confirm": false,
+      "summary": "List metrics of a server"
+    },
+    {
+      "func": "metrics.measures",
+      "toolset": "metrics",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show measures of a server metric"
     }
   ]
 }

@@ -69,6 +69,13 @@ pub struct OpenStackCredentials {
     /// public-эндпоинтов из сервис-каталога токена.
     #[serde(default)]
     region: String,
+    /// Идентификатор application credential Keystone: заданный переключает вход
+    /// на метод `application_credential` (пароль не используется).
+    #[serde(default)]
+    application_id: String,
+    /// Секрет application credential; пары с идентификатором достаточно для входа.
+    #[serde(default)]
+    application_secret: String,
 }
 
 impl OpenStackCredentials {
@@ -86,12 +93,26 @@ impl OpenStackCredentials {
             user_domain: user_domain.into(),
             project_domain: project_domain.into(),
             region: String::new(),
+            application_id: String::new(),
+            application_secret: String::new(),
         }
     }
 
     /// Задаёт регион профиля (строитель поверх [`OpenStackCredentials::new`]).
     pub fn with_region(mut self, region: impl Into<String>) -> Self {
         self.region = region.into();
+        self
+    }
+
+    /// Задаёт application credential (строитель): вход методом
+    /// `application_credential` вместо пароля.
+    pub fn with_application_credential(
+        mut self,
+        id: impl Into<String>,
+        secret: impl Into<String>,
+    ) -> Self {
+        self.application_id = id.into();
+        self.application_secret = secret.into();
         self
     }
 
@@ -138,11 +159,27 @@ impl OpenStackCredentials {
         &self.region
     }
 
-    /// Секреты текущего запроса: пароль и логин — в тексты ошибок они попадают
-    /// только в вырезанном виде.
+    /// Идентификатор application credential; пустой — вход по паролю.
+    pub fn application_id(&self) -> &str {
+        &self.application_id
+    }
+
+    /// Секрет application credential. Использовать только для аутентификации
+    /// Keystone и записи в хранилище.
+    pub fn application_secret(&self) -> &str {
+        &self.application_secret
+    }
+
+    /// Вход по application credential вместо пароля.
+    pub fn is_application(&self) -> bool {
+        !self.application_secret.is_empty()
+    }
+
+    /// Секреты текущего запроса: пароль, логин и секрет application credential —
+    /// в тексты ошибок они попадают только в вырезанном виде.
     pub(crate) fn secrets(&self) -> Vec<String> {
         let mut secrets = Vec::new();
-        for value in [&self.password, &self.login] {
+        for value in [&self.password, &self.login, &self.application_secret] {
             if !value.is_empty() {
                 secrets.push(value.clone());
             }
@@ -323,6 +360,21 @@ mod tests {
         assert_eq!(format!("{credentials}"), "***");
         assert_eq!(credentials.login(), "tester");
         assert_eq!(credentials.password(), "test-password-LEAKCHECK-1");
+    }
+
+    #[test]
+    fn application_credential_round_trip() {
+        let credentials = OpenStackCredentials::new("hostvds-1", "", "", "", "")
+            .with_application_credential("app-id-1", "app-secret-LEAKCHECK-9");
+        assert!(credentials.is_application());
+        assert_eq!(credentials.application_id(), "app-id-1");
+        let stored = serde_json::to_string(&credentials).unwrap();
+        let parsed: OpenStackCredentials = serde_json::from_str(&stored).unwrap();
+        assert_eq!(parsed, credentials);
+        // Записи без application credential (старый формат) разбираются как парольные.
+        let legacy: OpenStackCredentials =
+            serde_json::from_str(r#"{"login":"u","password":"p"}"#).unwrap();
+        assert!(!legacy.is_application());
     }
 
     #[test]

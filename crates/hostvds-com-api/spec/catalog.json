@@ -4,7 +4,8 @@
     "compute": "https://os-api.hostvds.com/compute",
     "volume": "https://os-api.hostvds.com/volume",
     "network": "https://os-api.hostvds.com/network",
-    "image": "https://os-api.hostvds.com/image"
+    "image": "https://os-api.hostvds.com/image",
+    "metric": "https://os-api.hostvds.com/metric"
   },
   "funcs": [
     {
@@ -317,6 +318,36 @@
         }
       },
       "description": "Get a noVNC console URL for the server."
+    },
+    {
+      "api": "compute",
+      "name": "servers.rescue",
+      "method": "POST",
+      "path": "/v2.1/servers/{server_id}/action",
+      "params": [
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
+      ],
+      "description": "Move a server to rescue mode: reboot it into a rescue environment for repair."
+    },
+    {
+      "api": "compute",
+      "name": "servers.unrescue",
+      "method": "POST",
+      "path": "/v2.1/servers/{server_id}/action",
+      "params": [
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        }
+      ],
+      "description": "Move a server out of rescue mode: reboot it back to its normal boot source."
     },
     {
       "api": "compute",
@@ -1291,6 +1322,60 @@
         }
       ],
       "description": "Delete a security group rule."
+    },
+    {
+      "api": "metric",
+      "name": "metrics.list",
+      "method": "GET",
+      "path": "/v1/resource/generic/{resource_id}/metric",
+      "params": [
+        {
+          "name": "resource_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list (the metrics resource id)"
+        }
+      ],
+      "description": "List metrics of a server (gnocchi): metric names like cpu.util, memory.usage with archive policies."
+    },
+    {
+      "api": "metric",
+      "name": "metrics.measures",
+      "method": "GET",
+      "path": "/v1/resource/generic/{resource_id}/metric/{metric_name}/measures",
+      "params": [
+        {
+          "name": "resource_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from servers-list"
+        },
+        {
+          "name": "metric_name",
+          "location": "path",
+          "required": true,
+          "description": "Metric name from metrics-list, for example cpu"
+        },
+        {
+          "name": "start",
+          "location": "query",
+          "required": false,
+          "description": "Start of the period (ISO 8601 timestamp)"
+        },
+        {
+          "name": "stop",
+          "location": "query",
+          "required": false,
+          "description": "End of the period (ISO 8601 timestamp)"
+        },
+        {
+          "name": "granularity",
+          "location": "query",
+          "required": false,
+          "description": "Granularity in seconds, for example 300"
+        }
+      ],
+      "description": "Measures of a server metric: timestamps and values for the period."
     }
   ]
 }

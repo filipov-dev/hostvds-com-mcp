@@ -80,6 +80,8 @@ fn access_levels_of_key_operations() {
         "floatingips.list",
         "security-groups.list",
         "security-rules.list",
+        "metrics.list",
+        "metrics.measures",
     ];
     let write = [
         "servers.create",
@@ -87,6 +89,8 @@ fn access_levels_of_key_operations() {
         "servers.stop",
         "servers.reboot",
         "servers.resize",
+        "servers.rescue",
+        "servers.unrescue",
         "keypairs.create",
         "volumes.create",
         "volumes.attach",

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::Args;
-use hostvds_com_api::client::{DEFAULT_MAX_RESPONSE_BYTES, OpenStackClient};
+use hostvds_com_api::client::{DEFAULT_MAX_RESPONSE_BYTES, OpenStackClient, token_cache_path};
 use hostvds_com_api::credentials::{CredentialStore, KeyringStore};
 use hostvds_com_api::spec::AccessLevel;
 use hostvds_com_mcp_core::instructions::SERVER_INSTRUCTIONS;
@@ -73,12 +73,16 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     let level = api_level(resolved.access.level);
     let toolsets = settings.toolsets_for_registry();
 
-    let client = OpenStackClient::from_catalog(
+    let mut client = OpenStackClient::from_catalog(
         Arc::new(KeyringStore) as Arc<dyn CredentialStore>,
         args.profile.clone(),
         DEFAULT_MAX_RESPONSE_BYTES,
     )
     .context("cloud client")?;
+    // Дисковый кэш токена: файл 0600 в каталоге кэша, сброс при 401 и по сроку.
+    if let Some(cache) = token_cache_path(&args.profile) {
+        client = client.with_token_cache(cache);
+    }
     tracing::info!(
         profile = %args.profile,
         access = ?level,

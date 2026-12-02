@@ -71,6 +71,8 @@ pub enum Api {
     Network,
     /// Glance v2: образы.
     Image,
+    /// Gnocchi: метрики серверов.
+    Metric,
 }
 
 impl Api {
@@ -82,6 +84,7 @@ impl Api {
             Self::Volume => "volume",
             Self::Network => "network",
             Self::Image => "image",
+            Self::Metric => "metric",
         }
     }
 
@@ -93,6 +96,7 @@ impl Api {
             Self::Volume => "volumev3",
             Self::Network => "network",
             Self::Image => "image",
+            Self::Metric => "metric",
         }
     }
 }
