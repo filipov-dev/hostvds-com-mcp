@@ -23,6 +23,10 @@ BIN_NAME="hostvds-com-mcp"
 # release first. Filled in by the release pipeline; keep the markers.
 # @@RELEASES_BEGIN@@
 RELEASES='
+v0.3.0 hostvds-com-mcp-v0.3.0-macos-universal.tar.gz d0d517c6e712abd5429df582493706763f94861874c1f8320c4ee3add183b860 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.3.0/hostvds-com-mcp-v0.3.0-macos-universal.tar.gz
+v0.3.0 hostvds-com-mcp-v0.3.0-linux-x86_64.tar.gz ac06ab081a3e2c017b87ec0479ba3e20293922eca224699932a612965814dee9 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.3.0/hostvds-com-mcp-v0.3.0-linux-x86_64.tar.gz
+v0.3.0 hostvds-com-mcp-v0.3.0-linux-aarch64.tar.gz d014827ac326131ad016a8bcaaf93657c7657ea3a77c5377f47f1f6d8e214d89 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.3.0/hostvds-com-mcp-v0.3.0-linux-aarch64.tar.gz
+v0.3.0 SHA256SUMS - https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.3.0/SHA256SUMS
 v0.2.0 hostvds-com-mcp-v0.2.0-macos-universal.tar.gz 66285cc32e6d5f3f24df2ed01bb7c6767a6d5b5664218d4e0ed0e7bb147b2852 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.2.0/hostvds-com-mcp-v0.2.0-macos-universal.tar.gz
 v0.2.0 hostvds-com-mcp-v0.2.0-linux-x86_64.tar.gz 0a7e03a66623ab58f7ee2caf4fe49b5e153dea7143add4ba05dfbb492f7bbab5 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.2.0/hostvds-com-mcp-v0.2.0-linux-x86_64.tar.gz
 v0.2.0 hostvds-com-mcp-v0.2.0-linux-aarch64.tar.gz f9a987b0b28add3e5d44c5628013a59379aa32eaa776d14d8c0525dc23ba0437 https://github.com/filipov-dev/hostvds-com-mcp/releases/download/v0.2.0/hostvds-com-mcp-v0.2.0-linux-aarch64.tar.gz
@@ -292,10 +296,10 @@ main() {
   esac
 
   say ""
-  say "Next: create the profile with the cabinet credentials:"
+  say "Next: store the cloud credentials and register the server in an MCP client:"
+  say "  $BIN_NAME connect claude-code   # or: $BIN_NAME connect codex"
+  say "Change the access level and toolsets of the profile with:"
   say "  $BIN_NAME ui"
-  say "Then register the server in an MCP client, for example:"
-  say '  {"command": "hostvds-com-mcp", "args": ["serve", "--profile", "default"]}'
 }
 
 main "$@"
