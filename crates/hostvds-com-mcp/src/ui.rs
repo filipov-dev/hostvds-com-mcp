@@ -1,6 +1,7 @@
-//! Взаимодействие с пользователем в `hostvds-com-mcp ui`.
+//! Взаимодействие с пользователем в интерактивных командах (`auth login`, `connect`) и
+//! в действиях из TUI (`ui`).
 //!
-//! Вынесено в трейт, чтобы сценарии TUI можно было тестировать без терминала: тесты
+//! Вынесено в трейт, чтобы сценарии можно было тестировать без терминала: тесты
 //! подставляют [`testing::ScriptedUi`] с заранее заданными ответами, а настоящий терминал
 //! не открывается.
 
@@ -70,6 +71,31 @@ impl Ui for TerminalUi {
                 None => println!("Please answer y or n."),
             }
         }
+    }
+}
+
+/// Вывод в память без вопросов и паролей: для действий из TUI (`ui`), где терминал занят
+/// интерфейсом. Вопрос и ввод пароля — ошибка, «да/нет» — отказ.
+#[derive(Debug, Default)]
+pub struct CaptureUi {
+    pub lines: Vec<String>,
+}
+
+impl Ui for CaptureUi {
+    fn say(&mut self, line: &str) {
+        self.lines.push(line.to_owned());
+    }
+
+    fn read_password(&mut self, _prompt: &str) -> io::Result<String> {
+        Err(io::Error::other("password input is not available here"))
+    }
+
+    fn ask(&mut self, _prompt: &str) -> io::Result<String> {
+        Err(io::Error::other("questions are not available here"))
+    }
+
+    fn confirm(&mut self, _question: &str, _default: bool) -> io::Result<bool> {
+        Ok(false)
     }
 }
 

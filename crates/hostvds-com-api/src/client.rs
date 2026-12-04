@@ -3,8 +3,9 @@
 //! Границы безопасности:
 //! - пароль уходит только в `POST /v3/auth/tokens` и только в JSON-теле;
 //! - токен живёт в памяти клиента, на диск и в профили не попадает;
-//! - запросы идут только к адресам служб из снимка спецификации, путь — путь-шаблон
-//!   операции без остатка подстановок: произвольные хосты и пути облака недоступны;
+//! - запросы идут только к адресам служб из снимка спецификации (или к public-эндпоинтам
+//!   региона профиля из сервис-каталога Keystone); путь — относительный путь службы без
+//!   схемы, хоста, остатка подстановок и сегментов `.`/`..`: чужие хосты недоступны;
 //! - пароль и токен вырезаются из текстов ошибок, чтобы не попасть в логи и ответы
 //!   MCP-клиенту;
 //! - при ответе 401 вход выполняется один раз заново и запрос повторяется один раз.
@@ -12,23 +13,24 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::credentials::{CredentialStore, OpenStackCredentials};
 use crate::error::{OpenStackError, truncated_body};
-use crate::spec::{Api, load_catalog};
+use crate::spec::{Api, HttpMethod, base_url};
 
 /// Лимит тела ответа по умолчанию — 1 МиБ.
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
-/// Метод HTTP-запроса к облаку.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HttpMethod {
-    Get,
-    Post,
-    Put,
-    Delete,
+/// Ответ службы облака без разбора тела (успешный, 2xx).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawResponse {
+    pub status: u16,
+    /// Значение `Content-Type`, если есть.
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
 }
 
 /// Клиент облака hostvds.com (OpenStack).
@@ -37,6 +39,8 @@ pub enum HttpMethod {
 /// заново и один раз повторяет запрос.
 pub struct OpenStackClient {
     http: reqwest::Client,
+    /// Таймаут запроса из профиля; `None` — без таймаута.
+    timeout: Option<Duration>,
     /// Базовые адреса служб из снимка спецификации.
     bases: BTreeMap<Api, String>,
     store: Arc<dyn CredentialStore>,
@@ -50,6 +54,9 @@ pub struct OpenStackClient {
     expires_at: Mutex<Option<String>>,
     /// Файл дискового кэша токена; `None` — кэш на диске не ведётся.
     token_cache: Option<std::path::PathBuf>,
+    /// Секреты последнего запроса (пароль, секрет application credential, токен): их
+    /// вырезает [`OpenStackClient::scrub`] из текстов для агента.
+    last_secrets: Mutex<Vec<String>>,
 }
 
 impl OpenStackClient {
@@ -59,17 +66,10 @@ impl OpenStackClient {
         profile: String,
         max_response_bytes: usize,
     ) -> Result<Self, OpenStackError> {
-        let catalog = load_catalog();
-        let bases: BTreeMap<Api, String> = [
-            Api::Identity,
-            Api::Compute,
-            Api::Volume,
-            Api::Network,
-            Api::Image,
-        ]
-        .into_iter()
-        .map(|api| (api, catalog.base_of(api).to_owned()))
-        .collect();
+        let bases: BTreeMap<Api, String> = Api::ALL
+            .into_iter()
+            .map(|api| (api, base_url(api).to_owned()))
+            .collect();
         Self::new(bases, store, profile, max_response_bytes)
     }
 
@@ -80,12 +80,10 @@ impl OpenStackClient {
         profile: String,
         max_response_bytes: usize,
     ) -> Result<Self, OpenStackError> {
-        let http = reqwest::Client::builder()
-            .user_agent(format!("hostvds-com-mcp/{}", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|err| OpenStackError::Network(err.to_string()))?;
+        let http = http_client(None)?;
         Ok(Self {
             http,
+            timeout: None,
             bases,
             store,
             profile,
@@ -94,7 +92,42 @@ impl OpenStackClient {
             catalog: Mutex::new(None),
             expires_at: Mutex::new(None),
             token_cache: None,
+            last_secrets: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Таймаут одного HTTP-запроса к облаку (вход и запрос службы — по отдельности).
+    pub fn with_timeout(mut self, timeout: Duration) -> Result<Self, OpenStackError> {
+        self.http = http_client(Some(timeout))?;
+        self.timeout = Some(timeout);
+        Ok(self)
+    }
+
+    /// Лимит тела ответа по умолчанию для [`OpenStackClient::call`].
+    pub fn max_response_bytes(&self) -> usize {
+        self.max_response_bytes
+    }
+
+    /// Профиль клиента.
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// Вырезает из текста секреты последнего запроса: пароль, секрет application
+    /// credential и токен. Защита в глубину для ответов агенту: облако могло их отразить.
+    pub fn scrub(&self, text: String) -> String {
+        let secrets = self
+            .last_secrets
+            .lock()
+            .map(|secrets| secrets.clone())
+            .unwrap_or_default();
+        let mut text = text;
+        for secret in secrets.iter().filter(|secret| secret.len() >= 4) {
+            if text.contains(secret.as_str()) {
+                text = text.replace(secret.as_str(), "[redacted]");
+            }
+        }
+        text
     }
 
     /// Включает дисковый кэш токена: файл `path` с правами 0600, сбрасывается
@@ -104,8 +137,9 @@ impl OpenStackClient {
         self
     }
 
-    /// Выполняет операцию службы облака; при потере токена один раз входит заново
-    /// и повторяет.
+    /// Выполняет запрос к службе облака и разбирает JSON-ответ (пустое тело — пустой
+    /// объект); лимит тела — `max_response_bytes` клиента. При потере токена один раз
+    /// входит заново и повторяет.
     pub async fn call(
         &self,
         api: Api,
@@ -114,21 +148,79 @@ impl OpenStackClient {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<Value, OpenStackError> {
+        let response = self
+            .send(api, method, path, query, body, self.max_response_bytes)
+            .await?;
+        parse_json(&response.body).ok_or_else(|| {
+            OpenStackError::Json(self.scrub("the body is not valid JSON".to_owned()))
+        })
+    }
+
+    /// Выполняет запрос к службе облака с лимитом тела `limit` и возвращает тело как есть.
+    /// Ответ не 2xx — ошибка с сообщением облака без секретов.
+    pub async fn send(
+        &self,
+        api: Api,
+        method: HttpMethod,
+        path: &str,
+        query: &[(String, String)],
+        body: Option<&Value>,
+        limit: usize,
+    ) -> Result<RawResponse, OpenStackError> {
+        self.send_with_timeout(api, method, path, query, body, limit, None)
+            .await
+    }
+
+    /// То же, что [`OpenStackClient::send`], но таймаут запроса не короче `min_timeout`
+    /// (`None` — таймаут профиля). Нужен скачиваниям в файл: образ в десятки мегабайт
+    /// не успевает прийти за обычный таймаут.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_with_timeout(
+        &self,
+        api: Api,
+        method: HttpMethod,
+        path: &str,
+        query: &[(String, String)],
+        body: Option<&Value>,
+        limit: usize,
+        min_timeout: Option<Duration>,
+    ) -> Result<RawResponse, OpenStackError> {
+        // Без таймаута профиля продлевать нечего; короче таймаута профиля не делаем.
+        let timeout = match (min_timeout, self.timeout) {
+            (Some(wanted), Some(current)) if wanted > current => Some(wanted),
+            _ => None,
+        };
         self.check_path(path)?;
         let credentials = self.credentials()?;
         let mut reauthed = false;
         loop {
             let token = self.ensure_token(&credentials).await?;
             let secrets = self.secrets(&credentials, Some(&token));
+            if let Ok(mut last) = self.last_secrets.lock() {
+                // Логин — не секрет для агента: он и так виден в ответах облака.
+                *last = secrets
+                    .iter()
+                    .filter(|secret| secret.as_str() != credentials.login())
+                    .cloned()
+                    .collect();
+            }
             let url = self.request_url(api, path, &credentials)?;
-            let request = self.build_request_at(url, method, query, body, &token)?;
-            let response = self
-                .http
-                .execute(request)
-                .await
-                .map_err(|err| OpenStackError::Network(err.to_string()))?;
+            let mut request = self.build_request_at(url, method, query, body, &token)?;
+            if timeout.is_some() {
+                // Таймаут запроса заменяет таймаут клиента и действует до конца чтения тела.
+                *request.timeout_mut() = timeout;
+            }
+            let response =
+                self.http.execute(request).await.map_err(|err| {
+                    OpenStackError::Network(self.clean(&secrets, err.to_string()))
+                })?;
             let status = response.status();
-            let bytes = self.read_body(response).await?;
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let bytes = self.read_body_limited(response, limit).await?;
 
             if status.as_u16() == 401 {
                 // Токен устарел: один повторный вход и один повтор запроса.
@@ -140,8 +232,8 @@ impl OpenStackClient {
                 continue;
             }
 
-            let parsed = serde_json::from_slice::<Value>(&bytes).ok();
             if !status.is_success() {
+                let parsed = serde_json::from_slice::<Value>(&bytes).ok();
                 let message = parsed.as_ref().and_then(error_message);
                 return Err(match message {
                     Some(message) => OpenStackError::Api {
@@ -154,20 +246,11 @@ impl OpenStackClient {
                     },
                 });
             }
-
-            // 204 и другое пустое тело — пустой объект.
-            let value = match parsed {
-                Some(value) => value,
-                None if bytes.iter().all(u8::is_ascii_whitespace) => {
-                    Value::Object(Default::default())
-                }
-                None => {
-                    return Err(OpenStackError::Json(
-                        self.clean(&secrets, "the body is not valid JSON".to_owned()),
-                    ));
-                }
-            };
-            return Ok(value);
+            return Ok(RawResponse {
+                status: status.as_u16(),
+                content_type,
+                body: bytes,
+            });
         }
     }
 
@@ -185,11 +268,26 @@ impl OpenStackClient {
     pub async fn service_catalog(&self) -> Result<Value, OpenStackError> {
         let credentials = self.credentials()?;
         self.ensure_token(&credentials).await?;
-        self.catalog
+        if let Some(catalog) = self.cached_catalog()? {
+            return Ok(catalog);
+        }
+        // Токен из дискового кэша пришёл без каталога: новый вход его даст.
+        self.relogin(&credentials).await?;
+        self.cached_catalog()?.ok_or(OpenStackError::SessionExpired)
+    }
+
+    fn cached_catalog(&self) -> Result<Option<Value>, OpenStackError> {
+        Ok(self
+            .catalog
             .lock()
             .map_err(|_| OpenStackError::Network("the catalog cache is poisoned".to_owned()))?
-            .clone()
-            .ok_or(OpenStackError::SessionExpired)
+            .clone())
+    }
+
+    /// Новый вход в обход кэшей; токен попадает в оба кэша.
+    async fn relogin(&self, credentials: &OpenStackCredentials) -> Result<String, OpenStackError> {
+        self.invalidate_token();
+        self.ensure_token(credentials).await
     }
 
     /// Текущий токен API: вход при необходимости. Токен не покидает процесс,
@@ -199,15 +297,28 @@ impl OpenStackClient {
         self.ensure_token(&credentials).await
     }
 
-    /// Проверяет путь операции: только путь-шаблон из снимка, без остатка
-    /// подстановок, схемы, чужих хостов и пробелов.
+    /// Проверяет путь запроса: относительный путь службы без остатка подстановок, схемы,
+    /// чужих хостов, строки запроса, пробелов и сегментов `.` и `..` (в том числе
+    /// закодированных).
     fn check_path(&self, path: &str) -> Result<(), OpenStackError> {
+        let lower = path.to_ascii_lowercase();
+        let dot_segment = path.split('/').any(|segment| {
+            let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+            segment == "." || segment == ".."
+        });
         let ok = path.starts_with('/')
             && !path.starts_with("//")
             && !path.contains('{')
+            && !path.contains('}')
             && !path.contains("://")
             && !path.contains('#')
-            && !path.chars().any(char::is_whitespace);
+            && !path.contains('?')
+            && !path.contains('\\')
+            && !lower.contains("%2f")
+            && !lower.contains("%5c")
+            && !dot_segment
+            && !has_suspicious_escape(path)
+            && !path.chars().any(|c| c.is_whitespace() || c.is_control());
         if ok {
             Ok(())
         } else {
@@ -220,7 +331,7 @@ impl OpenStackClient {
         &self,
         credentials: &OpenStackCredentials,
     ) -> Result<String, OpenStackError> {
-        let base = self.base(Api::Identity);
+        let base = self.base(Api::Identity)?;
         let url = format!("{}/v3/auth/tokens", base.trim_end_matches('/'));
         // Application credential - предвыданный и предвыданный по проектам
         // идентификатор с секретом: scope в запросе не допускается, пароль
@@ -333,7 +444,10 @@ impl OpenStackClient {
         {
             return Ok(token);
         }
-        if let Some(path) = &self.token_cache
+        // В дисковом кэше только токен, без сервис-каталога: профилю с регионом каталог
+        // нужен для адресов служб, поэтому он входит заново.
+        if credentials.region().is_empty()
+            && let Some(path) = &self.token_cache
             && let Some((token, expires_at)) = read_token_cache(path)
             && !token_expired(&expires_at)
         {
@@ -381,15 +495,16 @@ impl OpenStackClient {
         }
     }
 
-    /// Базовый адрес службы. Паника допустима: конструктор получает адреса
-    /// всех служб снимка.
-    fn base(&self, api: Api) -> &str {
-        self.bases.get(&api).expect("bases: адрес службы из снимка")
+    /// Базовый адрес службы; службы без адреса (клиент для тестов) — ошибка без запроса.
+    fn base(&self, api: Api) -> Result<&str, OpenStackError> {
+        self.bases.get(&api).map(String::as_str).ok_or_else(|| {
+            OpenStackError::Network(format!("no address for the {} service", api.base_key()))
+        })
     }
 
     /// URL операции: базовый адрес службы плюс путь-шаблон.
-    fn url(&self, api: Api, path: &str) -> String {
-        format!("{}{}", self.base(api).trim_end_matches('/'), path)
+    fn url(&self, api: Api, path: &str) -> Result<String, OpenStackError> {
+        Ok(format!("{}{}", self.base(api)?.trim_end_matches('/'), path))
     }
 
     /// URL операции. Пустой регион профиля — маршрут по умолчанию фронта
@@ -403,7 +518,7 @@ impl OpenStackClient {
     ) -> Result<String, OpenStackError> {
         let region = credentials.region();
         if region.is_empty() {
-            return Ok(self.url(api, path));
+            return self.url(api, path);
         }
         let catalog = self
             .catalog
@@ -413,7 +528,7 @@ impl OpenStackClient {
             .ok_or(OpenStackError::SessionExpired)?;
         let endpoint = find_public_endpoint(&catalog, api.service_type(), region)
             .ok_or_else(|| OpenStackError::UnknownRegion(region.to_owned()))?;
-        Ok(join_endpoint_path(api, &endpoint, path))
+        Ok(join_endpoint_path(&endpoint, path))
     }
 
     /// HTTP-запрос по готовому URL: метод, query и, для операций с телом, JSON.
@@ -429,6 +544,7 @@ impl OpenStackClient {
             HttpMethod::Get => self.http.get(&url),
             HttpMethod::Post => self.http.post(&url),
             HttpMethod::Put => self.http.put(&url),
+            HttpMethod::Patch => self.http.patch(&url),
             HttpMethod::Delete => self.http.delete(&url),
         };
         builder = builder.header("X-Auth-Token", token).query(query);
@@ -442,8 +558,17 @@ impl OpenStackClient {
 
     /// Читает тело ответа в пределах `max_response_bytes`; переполнение —
     /// [`OpenStackError::TooLarge`] (тело целиком не скачивается).
-    async fn read_body(&self, mut response: reqwest::Response) -> Result<Vec<u8>, OpenStackError> {
-        let max = self.max_response_bytes;
+    async fn read_body(&self, response: reqwest::Response) -> Result<Vec<u8>, OpenStackError> {
+        self.read_body_limited(response, self.max_response_bytes)
+            .await
+    }
+
+    /// Читает тело ответа в пределах `max` байт.
+    async fn read_body_limited(
+        &self,
+        mut response: reqwest::Response,
+        max: usize,
+    ) -> Result<Vec<u8>, OpenStackError> {
         if let Some(len) = response.content_length()
             && len > max as u64
         {
@@ -483,6 +608,26 @@ impl OpenStackClient {
         }
         text
     }
+}
+
+/// HTTP-клиент облака: rustls, свой User-Agent и, если задан, таймаут запроса.
+fn http_client(timeout: Option<Duration>) -> Result<reqwest::Client, OpenStackError> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("hostvds-com-mcp/{}", env!("CARGO_PKG_VERSION")));
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    builder
+        .build()
+        .map_err(|err| OpenStackError::Network(err.to_string()))
+}
+
+/// JSON-тело ответа; пустое тело (204) — пустой объект; не JSON — `None`.
+fn parse_json(bytes: &[u8]) -> Option<Value> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Some(Value::Object(Default::default()));
+    }
+    serde_json::from_slice::<Value>(bytes).ok()
 }
 
 impl fmt::Debug for OpenStackClient {
@@ -568,30 +713,62 @@ fn find_public_endpoint(catalog: &Value, service_type: &str, region: &str) -> Op
     None
 }
 
-/// Адрес операции на эндпоинте каталога. Эндпоинты compute и volume уже несут
-/// версию и идентификатор проекта (`/v2.1/<проект>`, `/v3/<проект>`), поэтому
-/// сегмент версии из пути операции снимается; у network и image эндпоинт —
-/// корень службы, путь операции добавляется целиком.
-fn join_endpoint_path(api: Api, endpoint: &str, path: &str) -> String {
+/// Адрес операции на эндпоинте каталога. Эндпоинт может уже нести версию API
+/// (compute и volume — `/v2.1/<проект>`, `/v3/<проект>`; identity — обычно `/v3`),
+/// тогда сегмент версии из пути операции снимается, иначе получилось бы `/v3/v3/...`.
+/// Эндпоинт без версии (network, image, metric) — корень службы: путь добавляется
+/// целиком.
+fn join_endpoint_path(endpoint: &str, path: &str) -> String {
+    let endpoint = endpoint.trim_end_matches('/');
     let trimmed = path.trim_start_matches('/');
-    let strip_version = matches!(api, Api::Compute | Api::Volume)
-        && trimmed
+    if let Some((first, rest)) = trimmed.split_once('/')
+        && version_segment(first)
+    {
+        let endpoint_path = endpoint
+            .split_once("://")
+            .map_or(endpoint, |(_, rest)| rest)
             .split_once('/')
-            .is_some_and(|(first, _)| version_segment(first));
-    if strip_version {
-        let rest = trimmed
-            .split_once('/')
-            .map(|(_, rest)| rest)
-            .unwrap_or(trimmed);
-        return format!("{}/{}", endpoint.trim_end_matches('/'), rest);
+            .map_or("", |(_, path)| path);
+        if endpoint_path.split('/').any(|segment| segment == first) {
+            return format!("{endpoint}/{rest}");
+        }
     }
-    format!("{}/{}", endpoint.trim_end_matches('/'), trimmed)
+    format!("{endpoint}/{trimmed}")
 }
 
 /// Похож ли сегмент пути на версию (`v2.1`, `v3`, `v2.0`).
 fn version_segment(segment: &str) -> bool {
     let digits = segment.strip_prefix('v').unwrap_or_default();
     !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Есть ли в пути процентная последовательность, которой там быть не должно: кодирование
+/// незарезервированного символа (буквы, цифры, `-`, `.`, `_`, `~`) или `%` без двух
+/// шестнадцатеричных цифр.
+///
+/// Облако раскодирует путь перед маршрутизацией, поэтому `actio%6E` для него — `action`, а
+/// `aut%68` — `auth`. Проверки уровня доступа сравнивают сегменты как есть, и такой путь
+/// обошёл бы их; незарезервированные символы кодировать незачем, так что путь с ними
+/// отклоняется целиком.
+pub fn has_suspicious_escape(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16));
+            let (Some(hi), Some(lo)) = (hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) else {
+                return true;
+            };
+            let decoded = (hi * 16 + lo) as u8;
+            if decoded.is_ascii_alphanumeric() || matches!(decoded, b'-' | b'.' | b'_' | b'~') {
+                return true;
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Каталог дискового кэша: переменная окружения (для тестов) или стандартный
@@ -679,6 +856,28 @@ mod tests {
     use serde_json::json;
     use wiremock::matchers::{any, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn suspicious_escapes_are_detected() {
+        for path in [
+            "/v2.1/servers/a/actio%6E",
+            "/v2.1/servers/a/%61ction",
+            "/v3/aut%68/tokens",
+            "/v2.1/servers/a%2",
+            "/v2.1/servers/a%g0",
+            "/v2.1/servers/%7E",
+            "/v2.1/servers/%2D",
+        ] {
+            assert!(has_suspicious_escape(path), "{path}");
+        }
+        for path in [
+            "/v2.1/os-keypairs/my%20key",
+            "/v2.1/servers/a%2Fb",
+            "/v2.1/servers",
+        ] {
+            assert!(!has_suspicious_escape(path), "{path}");
+        }
+    }
 
     const LOGIN: &str = "hostvds-tester";
     const PASSWORD: &str = "test-password-LEAKCHECK-1";
@@ -1090,6 +1289,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn longer_timeout_outlives_profile_timeout() {
+        let server = MockServer::start().await;
+        mount_auth(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/v2/images/i1/file"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(vec![7u8; 1024])
+                    .set_delay(Duration::from_millis(700)),
+            )
+            .mount(&server)
+            .await;
+
+        let client = client(&server, 4096)
+            .with_timeout(Duration::from_millis(200))
+            .unwrap();
+        let err = client
+            .send(
+                Api::Image,
+                HttpMethod::Get,
+                "/v2/images/i1/file",
+                &[],
+                None,
+                4096,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OpenStackError::Network(_)), "{err:?}");
+
+        let response = client
+            .send_with_timeout(
+                Api::Image,
+                HttpMethod::Get,
+                "/v2/images/i1/file",
+                &[],
+                None,
+                4096,
+                Some(Duration::from_secs(10)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.body.len(), 1024);
+    }
+
+    #[tokio::test]
     async fn http_error_carries_truncated_body() {
         let server = MockServer::start().await;
         mount_auth(&server).await;
@@ -1303,24 +1547,44 @@ mod tests {
     fn join_endpoint_path_strips_version_for_compute_and_volume() {
         let compute = "https://os-api.hostvds.com/asia-east1/compute/v2.1/PROJ";
         assert_eq!(
-            join_endpoint_path(Api::Compute, compute, "/v2.1/servers/detail"),
+            join_endpoint_path(compute, "/v2.1/servers/detail"),
             "https://os-api.hostvds.com/asia-east1/compute/v2.1/PROJ/servers/detail"
         );
         let volume = "https://os-api.hostvds.com/asia-east1/volume/v3/PROJ";
         assert_eq!(
-            join_endpoint_path(Api::Volume, volume, "/v3/volumes/detail"),
+            join_endpoint_path(volume, "/v3/volumes/detail"),
             "https://os-api.hostvds.com/asia-east1/volume/v3/PROJ/volumes/detail"
         );
         // У network и image эндпоинт — корень службы: путь целиком.
         let network = "https://os-api.hostvds.com/asia-east1/network/";
         assert_eq!(
-            join_endpoint_path(Api::Network, network, "/v2.0/networks"),
+            join_endpoint_path(network, "/v2.0/networks"),
             "https://os-api.hostvds.com/asia-east1/network/v2.0/networks"
         );
         let image = "https://os-api.hostvds.com/asia-east1/image/";
         assert_eq!(
-            join_endpoint_path(Api::Image, image, "/v2/images"),
+            join_endpoint_path(image, "/v2/images"),
             "https://os-api.hostvds.com/asia-east1/image/v2/images"
+        );
+        // Эндпоинт identity с версией: без `/v3/v3`; без версии — путь целиком.
+        assert_eq!(
+            join_endpoint_path(
+                "https://os-api.hostvds.com/asia-east1/identity/v3/",
+                "/v3/projects"
+            ),
+            "https://os-api.hostvds.com/asia-east1/identity/v3/projects"
+        );
+        assert_eq!(
+            join_endpoint_path(
+                "https://os-api.hostvds.com/asia-east1/identity",
+                "/v3/projects"
+            ),
+            "https://os-api.hostvds.com/asia-east1/identity/v3/projects"
+        );
+        // Хост, похожий на версию, сегментом пути не считается.
+        assert_eq!(
+            join_endpoint_path("https://v1/metric", "/v1/metric"),
+            "https://v1/metric/v1/metric"
         );
     }
 
@@ -1430,6 +1694,69 @@ mod tests {
             requests_after_first + 1,
             "второй клиент не должен входить заново"
         );
+    }
+
+    /// В дисковом кэше нет сервис-каталога: профиль с регионом при живом токене на диске
+    /// всё равно входит заново и идёт на эндпоинт региона, а не падает с SessionExpired.
+    /// Профиль без региона берёт токен с диска, а `service_catalog` входит за каталогом.
+    #[tokio::test]
+    async fn disk_cache_without_catalog_does_not_break_regions() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        Mock::given(method("POST"))
+            .and(path("/v3/auth/tokens"))
+            .respond_with(move |_: &wiremock::Request| {
+                ResponseTemplate::new(201)
+                    .append_header("X-Subject-Token", TOKEN)
+                    .set_body_json(json!({"token": {
+                        "expires_at": "2999-01-01T00:00:00.000000Z",
+                        "catalog": [{"type": "compute", "endpoints": [{
+                            "interface": "public",
+                            "region": "r1",
+                            "url": format!("{uri}/r1/compute/v2.1/PROJ")
+                        }]}]
+                    }}))
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/r1/compute/v2.1/PROJ/servers/detail"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"servers": []})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("token-default.json");
+        write_token_cache(&cache, "stale-disk-token", "2999-01-01T00:00:00.000000Z");
+        let client = |region: &str| {
+            let store = Arc::new(InMemoryStore::new());
+            store
+                .save(
+                    "default",
+                    &OpenStackCredentials::new(LOGIN, PASSWORD, PROJECT, "", "")
+                        .with_region(region),
+                )
+                .unwrap();
+            OpenStackClient::new(bases(&server), store, "default".to_owned(), 1024 * 1024)
+                .unwrap()
+                .with_token_cache(cache.clone())
+        };
+        // Регион: вход (первый), запрос на эндпоинт региона.
+        client("r1")
+            .call(
+                Api::Compute,
+                HttpMethod::Get,
+                "/v2.1/servers/detail",
+                &[],
+                None,
+            )
+            .await
+            .unwrap();
+        // Без региона: токен с диска, но каталога там нет — второй вход за ним.
+        write_token_cache(&cache, "stale-disk-token", "2999-01-01T00:00:00.000000Z");
+        let catalog = client("").service_catalog().await.unwrap();
+        assert_eq!(catalog[0]["type"], "compute");
     }
 
     #[test]

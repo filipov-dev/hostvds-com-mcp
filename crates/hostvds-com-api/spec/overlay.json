@@ -55,6 +55,7 @@
     },
     {
       "func": "servers.list",
+      "tool": "list_servers",
       "toolset": "servers",
       "access": "read",
       "confirm": false,
@@ -62,6 +63,7 @@
     },
     {
       "func": "servers.get",
+      "tool": "get_server",
       "toolset": "servers",
       "access": "read",
       "confirm": false,
@@ -69,6 +71,7 @@
     },
     {
       "func": "servers.create",
+      "tool": "create_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -76,6 +79,7 @@
     },
     {
       "func": "servers.delete",
+      "tool": "delete_server",
       "toolset": "servers",
       "access": "destructive",
       "confirm": true,
@@ -83,6 +87,7 @@
     },
     {
       "func": "servers.start",
+      "tool": "start_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -90,6 +95,7 @@
     },
     {
       "func": "servers.stop",
+      "tool": "stop_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -97,6 +103,7 @@
     },
     {
       "func": "servers.reboot",
+      "tool": "reboot_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -104,6 +111,7 @@
     },
     {
       "func": "servers.rebuild",
+      "tool": "rebuild_server",
       "toolset": "servers",
       "access": "destructive",
       "confirm": true,
@@ -111,6 +119,7 @@
     },
     {
       "func": "servers.resize",
+      "tool": "resize_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -118,6 +127,7 @@
     },
     {
       "func": "servers.resize-confirm",
+      "tool": "confirm_server_resize",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -125,6 +135,7 @@
     },
     {
       "func": "servers.resize-revert",
+      "tool": "revert_server_resize",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -132,6 +143,7 @@
     },
     {
       "func": "servers.console",
+      "tool": "get_server_console",
       "toolset": "console",
       "access": "read",
       "confirm": false,
@@ -139,6 +151,7 @@
     },
     {
       "func": "servers.rescue",
+      "tool": "rescue_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -146,6 +159,7 @@
     },
     {
       "func": "servers.unrescue",
+      "tool": "unrescue_server",
       "toolset": "servers",
       "access": "write",
       "confirm": false,
@@ -153,6 +167,7 @@
     },
     {
       "func": "flavors.list",
+      "tool": "list_flavors",
       "toolset": "servers",
       "access": "read",
       "confirm": false,
@@ -160,6 +175,7 @@
     },
     {
       "func": "keypairs.list",
+      "tool": "list_keypairs",
       "toolset": "ssh-keys",
       "access": "read",
       "confirm": false,
@@ -167,6 +183,7 @@
     },
     {
       "func": "keypairs.create",
+      "tool": "create_keypair",
       "toolset": "ssh-keys",
       "access": "write",
       "confirm": false,
@@ -174,6 +191,7 @@
     },
     {
       "func": "keypairs.delete",
+      "tool": "delete_keypair",
       "toolset": "ssh-keys",
       "access": "destructive",
       "confirm": true,
@@ -181,6 +199,7 @@
     },
     {
       "func": "volumes.list",
+      "tool": "list_volumes",
       "toolset": "volumes",
       "access": "read",
       "confirm": false,
@@ -188,6 +207,7 @@
     },
     {
       "func": "volumes.get",
+      "tool": "get_volume",
       "toolset": "volumes",
       "access": "read",
       "confirm": false,
@@ -195,6 +215,7 @@
     },
     {
       "func": "volumes.create",
+      "tool": "create_volume",
       "toolset": "volumes",
       "access": "write",
       "confirm": false,
@@ -202,6 +223,7 @@
     },
     {
       "func": "volumes.delete",
+      "tool": "delete_volume",
       "toolset": "volumes",
       "access": "destructive",
       "confirm": true,
@@ -209,6 +231,7 @@
     },
     {
       "func": "volumes.attach",
+      "tool": "attach_volume",
       "toolset": "volumes",
       "access": "write",
       "confirm": false,
@@ -216,13 +239,15 @@
     },
     {
       "func": "volumes.detach",
+      "tool": "detach_volume",
       "toolset": "volumes",
       "access": "write",
       "confirm": false,
-      "summary": "Detach a volume from its server"
+      "summary": "Detach a volume from a server"
     },
     {
       "func": "snapshots.list",
+      "tool": "list_snapshots",
       "toolset": "snapshots",
       "access": "read",
       "confirm": false,
@@ -230,6 +255,7 @@
     },
     {
       "func": "snapshots.get",
+      "tool": "get_snapshot",
       "toolset": "snapshots",
       "access": "read",
       "confirm": false,
@@ -237,6 +263,7 @@
     },
     {
       "func": "snapshots.create",
+      "tool": "create_snapshot",
       "toolset": "snapshots",
       "access": "write",
       "confirm": false,
@@ -244,6 +271,7 @@
     },
     {
       "func": "snapshots.delete",
+      "tool": "delete_snapshot",
       "toolset": "snapshots",
       "access": "destructive",
       "confirm": true,
@@ -251,6 +279,7 @@
     },
     {
       "func": "images.list",
+      "tool": "list_images",
       "toolset": "images",
       "access": "read",
       "confirm": false,
@@ -258,6 +287,7 @@
     },
     {
       "func": "images.get",
+      "tool": "get_image",
       "toolset": "images",
       "access": "read",
       "confirm": false,
@@ -265,6 +295,7 @@
     },
     {
       "func": "networks.list",
+      "tool": "list_networks",
       "toolset": "networks",
       "access": "read",
       "confirm": false,
@@ -272,6 +303,7 @@
     },
     {
       "func": "networks.create",
+      "tool": "create_network",
       "toolset": "networks",
       "access": "write",
       "confirm": false,
@@ -279,6 +311,7 @@
     },
     {
       "func": "networks.delete",
+      "tool": "delete_network",
       "toolset": "networks",
       "access": "destructive",
       "confirm": true,
@@ -286,6 +319,7 @@
     },
     {
       "func": "subnets.list",
+      "tool": "list_subnets",
       "toolset": "networks",
       "access": "read",
       "confirm": false,
@@ -293,6 +327,7 @@
     },
     {
       "func": "subnets.create",
+      "tool": "create_subnet",
       "toolset": "networks",
       "access": "write",
       "confirm": false,
@@ -300,6 +335,7 @@
     },
     {
       "func": "subnets.delete",
+      "tool": "delete_subnet",
       "toolset": "networks",
       "access": "destructive",
       "confirm": true,
@@ -307,6 +343,7 @@
     },
     {
       "func": "ports.list",
+      "tool": "list_ports",
       "toolset": "networks",
       "access": "read",
       "confirm": false,
@@ -314,6 +351,7 @@
     },
     {
       "func": "routers.list",
+      "tool": "list_routers",
       "toolset": "routers",
       "access": "read",
       "confirm": false,
@@ -321,6 +359,7 @@
     },
     {
       "func": "routers.create",
+      "tool": "create_router",
       "toolset": "routers",
       "access": "write",
       "confirm": false,
@@ -328,6 +367,7 @@
     },
     {
       "func": "routers.delete",
+      "tool": "delete_router",
       "toolset": "routers",
       "access": "destructive",
       "confirm": true,
@@ -335,6 +375,7 @@
     },
     {
       "func": "routers.add-interface",
+      "tool": "add_router_interface",
       "toolset": "routers",
       "access": "write",
       "confirm": false,
@@ -342,6 +383,7 @@
     },
     {
       "func": "routers.remove-interface",
+      "tool": "remove_router_interface",
       "toolset": "routers",
       "access": "write",
       "confirm": false,
@@ -349,6 +391,7 @@
     },
     {
       "func": "floatingips.list",
+      "tool": "list_floating_ips",
       "toolset": "floating-ips",
       "access": "read",
       "confirm": false,
@@ -356,6 +399,7 @@
     },
     {
       "func": "floatingips.create",
+      "tool": "create_floating_ip",
       "toolset": "floating-ips",
       "access": "write",
       "confirm": false,
@@ -363,6 +407,7 @@
     },
     {
       "func": "floatingips.delete",
+      "tool": "delete_floating_ip",
       "toolset": "floating-ips",
       "access": "destructive",
       "confirm": true,
@@ -370,6 +415,7 @@
     },
     {
       "func": "floatingips.associate",
+      "tool": "associate_floating_ip",
       "toolset": "floating-ips",
       "access": "write",
       "confirm": false,
@@ -377,6 +423,7 @@
     },
     {
       "func": "security-groups.list",
+      "tool": "list_security_groups",
       "toolset": "security-groups",
       "access": "read",
       "confirm": false,
@@ -384,6 +431,7 @@
     },
     {
       "func": "security-groups.create",
+      "tool": "create_security_group",
       "toolset": "security-groups",
       "access": "write",
       "confirm": false,
@@ -391,6 +439,7 @@
     },
     {
       "func": "security-groups.delete",
+      "tool": "delete_security_group",
       "toolset": "security-groups",
       "access": "destructive",
       "confirm": true,
@@ -398,6 +447,7 @@
     },
     {
       "func": "security-rules.list",
+      "tool": "list_security_group_rules",
       "toolset": "security-groups",
       "access": "read",
       "confirm": false,
@@ -405,6 +455,7 @@
     },
     {
       "func": "security-rules.create",
+      "tool": "create_security_group_rule",
       "toolset": "security-groups",
       "access": "write",
       "confirm": false,
@@ -412,6 +463,7 @@
     },
     {
       "func": "security-rules.delete",
+      "tool": "delete_security_group_rule",
       "toolset": "security-groups",
       "access": "destructive",
       "confirm": true,
@@ -419,6 +471,7 @@
     },
     {
       "func": "metrics.list",
+      "tool": "list_server_metrics",
       "toolset": "metrics",
       "access": "read",
       "confirm": false,
@@ -426,10 +479,115 @@
     },
     {
       "func": "metrics.measures",
+      "tool": "get_server_metric_measures",
       "toolset": "metrics",
       "access": "read",
       "confirm": false,
       "summary": "Show measures of a server metric"
+    },
+    {
+      "func": "flavors.get",
+      "tool": "get_flavor",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one flavor"
+    },
+    {
+      "func": "availability-zones.list",
+      "tool": "list_availability_zones",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "List availability zones"
+    },
+    {
+      "func": "limits.get",
+      "tool": "get_compute_limits",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show compute quotas and usage"
+    },
+    {
+      "func": "servers.interfaces",
+      "tool": "list_server_interfaces",
+      "toolset": "servers",
+      "access": "read",
+      "confirm": false,
+      "summary": "List network interfaces of a server"
+    },
+    {
+      "func": "keypairs.get",
+      "tool": "get_keypair",
+      "toolset": "ssh-keys",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one SSH keypair"
+    },
+    {
+      "func": "volume-types.list",
+      "tool": "list_volume_types",
+      "toolset": "volumes",
+      "access": "read",
+      "confirm": false,
+      "summary": "List volume types"
+    },
+    {
+      "func": "networks.get",
+      "tool": "get_network",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one network"
+    },
+    {
+      "func": "subnets.get",
+      "tool": "get_subnet",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one subnet"
+    },
+    {
+      "func": "ports.get",
+      "tool": "get_port",
+      "toolset": "networks",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one port"
+    },
+    {
+      "func": "routers.get",
+      "tool": "get_router",
+      "toolset": "routers",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one router"
+    },
+    {
+      "func": "floatingips.get",
+      "tool": "get_floating_ip",
+      "toolset": "floating-ips",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one floating IP"
+    },
+    {
+      "func": "floatingips.disassociate",
+      "tool": "disassociate_floating_ip",
+      "toolset": "floating-ips",
+      "access": "write",
+      "confirm": false,
+      "summary": "Detach a floating IP from its server port"
+    },
+    {
+      "func": "security-groups.get",
+      "tool": "get_security_group",
+      "toolset": "security-groups",
+      "access": "read",
+      "confirm": false,
+      "summary": "Show one security group"
     }
   ]
 }

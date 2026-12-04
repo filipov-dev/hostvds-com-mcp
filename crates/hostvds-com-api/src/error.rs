@@ -16,8 +16,8 @@ pub enum OpenStackError {
 
     /// Облако отклонило вход: неверный логин, пароль или имя проекта.
     #[error(
-        "hostvds.com rejected the login; check the login, password, project and domains in \
-         `hostvds-com-mcp ui`"
+        "hostvds.com rejected the login; check the login, password, project and domains of the \
+         profile and store them again with `hostvds-com-mcp auth login`"
     )]
     AuthRejected,
 
@@ -26,7 +26,10 @@ pub enum OpenStackError {
     SessionExpired,
 
     /// В хранилище нет учётных данных профиля.
-    #[error("no credentials are stored for profile `{profile}`; set them in `hostvds-com-mcp ui`")]
+    #[error(
+        "no credentials are stored for profile `{profile}`; store them with \
+         `hostvds-com-mcp auth login --profile {profile}`"
+    )]
     NoCredentials { profile: String },
 
     /// Системное хранилище учётных данных недоступно или запись повреждена.
@@ -45,12 +48,12 @@ pub enum OpenStackError {
     #[error("the cloud response is not valid JSON: {0}")]
     Json(String),
 
-    /// Тело ответа больше лимита [`crate::client::DEFAULT_MAX_RESPONSE_BYTES`] клиента.
-    #[error("the cloud response is too large; narrow the request or paginate")]
+    /// Тело ответа больше лимита клиента.
+    #[error("the cloud response is too large; narrow the request (filters, `limit`) or paginate")]
     TooLarge,
 
-    /// Путь запроса вне пути-шаблона операции: произвольные пути облака запрещены.
-    #[error("only operation paths of the snapshot are allowed, got `{0}`")]
+    /// Путь запроса не относительный путь службы (схема, хост, `..`, строка запроса).
+    #[error("invalid request path `{0}`")]
     InvalidPath(String),
 
     /// Регион профиля не найден в сервис-каталоге проекта: каталог не содержит

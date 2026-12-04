@@ -1,8 +1,9 @@
-//! Сборка операций из снимка спецификации кабинета hostvds.com.
+//! Сборка операций из снимка спецификации облака hostvds.com.
 //!
-//! Результат — `$OUT_DIR/operations.rs` с сырыми строками снимка
-//! (`CATALOG_JSON`, `OVERLAY_JSON`), которые подключает модуль `generated`
-//! в `src/lib.rs` и превращает в операции MCP-инструментов.
+//! Результат — `$OUT_DIR/operations.rs` со статическими таблицами `OPERATIONS` (по одной
+//! записи на операцию дополнения, кроме `internal`, отсортированы по имени инструмента),
+//! `TOOLSETS` и `APIS`, которые подключает `src/spec.rs`. Схема аргументов инструмента
+//! тоже строится здесь.
 //!
 //! Ошибки снимка ловятся здесь, до запуска сервера: некорректный JSON или
 //! операция дополнения, ссылающаяся на функцию, которой нет в каталоге, или
@@ -12,6 +13,18 @@ use std::{env, fs, path::PathBuf};
 
 const CATALOG_PATH: &str = "spec/catalog.json";
 const OVERLAY_PATH: &str = "spec/overlay.json";
+
+/// Имена встроенных инструментов сервера и служебных аргументов: операция не может их занять.
+const RESERVED_TOOLS: &[&str] = &[
+    "api_request",
+    "api_search",
+    "list_toolsets",
+    "enable_toolset",
+    "disable_toolset",
+];
+
+/// Имена аргументов, которые добавляет сервер: параметр операции не может их занять.
+const RESERVED_ARGS: &[&str] = &["confirm", "jq", "save_to"];
 
 fn main() {
     println!("cargo:rerun-if-changed={CATALOG_PATH}");
@@ -28,7 +41,7 @@ fn main() {
     validate_overlay(&overlay, &catalog);
 
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR не задан")).join("operations.rs");
-    fs::write(&out, operations_rs(&catalog_raw, &overlay_raw))
+    fs::write(&out, operations_rs(&catalog, &overlay))
         .expect("не удалось записать сгенерированные операции");
 }
 
@@ -69,6 +82,12 @@ fn validate_catalog(catalog: &serde_json::Value) {
         panic!("{CATALOG_PATH}: объект apis пуст");
     }
     for (key, base) in apis {
+        if !matches!(
+            key.as_str(),
+            "identity" | "compute" | "volume" | "network" | "image" | "metric"
+        ) {
+            panic!("{CATALOG_PATH}: apis.{key}: неизвестная служба");
+        }
         if !base.is_string() || base.as_str().unwrap().trim().is_empty() {
             panic!("{CATALOG_PATH}: apis.{key}: пустой или нестроковый адрес");
         }
@@ -92,8 +111,8 @@ fn validate_catalog(catalog: &serde_json::Value) {
         }
 
         let method = str_field(func, CATALOG_PATH, "method");
-        if !matches!(method, "GET" | "POST" | "PUT" | "DELETE") {
-            panic!("{CATALOG_PATH}: функция {name}: метод {method} вне GET|POST|PUT|DELETE");
+        if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+            panic!("{CATALOG_PATH}: функция {name}: метод {method} вне GET|POST|PUT|PATCH|DELETE");
         }
 
         let path = str_field(func, CATALOG_PATH, "path");
@@ -122,6 +141,9 @@ fn validate_catalog(catalog: &serde_json::Value) {
         let params = as_array(func, CATALOG_PATH, "params");
         for param in params {
             let param_name = str_field(param, CATALOG_PATH, "name");
+            if RESERVED_ARGS.contains(&param_name) {
+                panic!("{CATALOG_PATH}: параметр {name}.{param_name}: имя занято сервером");
+            }
             let location = str_field(param, CATALOG_PATH, "location");
             if !matches!(location, "query" | "path" | "body") {
                 panic!(
@@ -135,20 +157,15 @@ fn validate_catalog(catalog: &serde_json::Value) {
                 panic!("{CATALOG_PATH}: параметр {name}.{param_name}: нет булева required");
             }
             // Тип значения тела, если задан, — строка, целое число или логическое.
-            if let Some(kind) = param.get("type") {
-                if !matches!(
+            if let Some(kind) = param.get("type")
+                && !matches!(
                     kind.as_str(),
                     Some("string") | Some("integer") | Some("boolean")
-                ) {
-                    panic!(
-                        "{CATALOG_PATH}: параметр {name}.{param_name}: type вне string|integer|boolean"
-                    );
-                }
-                if location != "body" {
-                    panic!(
-                        "{CATALOG_PATH}: параметр {name}.{param_name}: type задан вне location=body"
-                    );
-                }
+                )
+            {
+                panic!(
+                    "{CATALOG_PATH}: параметр {name}.{param_name}: type вне string|integer|boolean"
+                );
             }
         }
 
@@ -216,6 +233,7 @@ fn validate_overlay(overlay: &serde_json::Value, catalog: &serde_json::Value) {
         .collect();
 
     let operations = as_array(overlay, OVERLAY_PATH, "operations");
+    let mut tools: Vec<&str> = Vec::new();
     for operation in operations {
         let func = str_field(operation, OVERLAY_PATH, "func");
         if !func_names.contains(&func) {
@@ -244,6 +262,30 @@ fn validate_overlay(overlay: &serde_json::Value, catalog: &serde_json::Value) {
             ),
         }
 
+        if access != "internal" {
+            let tool = str_field(operation, OVERLAY_PATH, "tool");
+            let snake = !tool.is_empty()
+                && tool
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                && !tool.starts_with('_');
+            if !snake {
+                panic!("{OVERLAY_PATH}: операция {func}: имя инструмента {tool} не snake_case");
+            }
+            if RESERVED_TOOLS.contains(&tool) {
+                panic!(
+                    "{OVERLAY_PATH}: операция {func}: имя {tool} занято встроенным инструментом"
+                );
+            }
+            if tools.contains(&tool) {
+                panic!("{OVERLAY_PATH}: инструмент {tool} встречается дважды");
+            }
+            tools.push(tool);
+            if operation.get("toolset").is_none_or(|value| value.is_null()) {
+                panic!("{OVERLAY_PATH}: операция {func}: нет набора инструментов");
+            }
+        }
+
         let summary = str_field(operation, OVERLAY_PATH, "summary");
         if summary.trim().is_empty() {
             panic!("{OVERLAY_PATH}: операция {func}: пустое summary");
@@ -259,16 +301,155 @@ fn validate_overlay(overlay: &serde_json::Value, catalog: &serde_json::Value) {
     }
 }
 
-/// Текст `$OUT_DIR/operations.rs`: сырые строки снимка в raw-строках Rust.
-fn operations_rs(catalog_raw: &str, overlay_raw: &str) -> String {
-    for (name, raw) in [("CATALOG_JSON", catalog_raw), ("OVERLAY_JSON", overlay_raw)] {
-        // Завершающая последовательность raw-строки не может встретиться в снимке
-        // с отступами; проверяем явно, чтобы сборка не прошла мимо искажённых данных.
-        if raw.contains("\"##") {
-            panic!("{name}: снимок содержит последовательность, недопустимую в raw-строке Rust");
+/// Строковый литерал Rust (`Debug` строки — корректный литерал).
+fn lit(text: &str) -> String {
+    format!("{text:?}")
+}
+
+fn kind_of(param: &serde_json::Value) -> &'static str {
+    match param.get("type").and_then(|value| value.as_str()) {
+        Some("integer") => "Integer",
+        Some("boolean") => "Boolean",
+        _ => "String",
+    }
+}
+
+fn json_type(kind: &str) -> &'static str {
+    match kind {
+        "Integer" => "integer",
+        "Boolean" => "boolean",
+        _ => "string",
+    }
+}
+
+fn variant(key: &str) -> String {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Схема аргументов инструмента: параметры операции и `confirm` у необратимых.
+fn input_schema(func: &serde_json::Value, confirm: bool) -> String {
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+    for param in as_array(func, CATALOG_PATH, "params") {
+        let name = str_field(param, CATALOG_PATH, "name");
+        properties.insert(
+            name.to_owned(),
+            serde_json::json!({
+                "type": json_type(kind_of(param)),
+                "description": str_field(param, CATALOG_PATH, "description"),
+            }),
+        );
+        if param.get("required").and_then(|value| value.as_bool()) == Some(true) {
+            required.push(serde_json::Value::String(name.to_owned()));
         }
     }
-    format!(
-        "pub const CATALOG_JSON: &str = r##\"{catalog_raw}\"##;\n\npub const OVERLAY_JSON: &str = r##\"{overlay_raw}\"##;\n"
-    )
+    if confirm {
+        properties.insert(
+            "confirm".to_owned(),
+            serde_json::json!({
+                "type": "boolean",
+                "description": "Set to true to confirm this irreversible operation. Without it \
+                    nothing is executed.",
+            }),
+        );
+        required.push(serde_json::Value::String("confirm".to_owned()));
+    }
+    let mut schema = serde_json::Map::new();
+    schema.insert("type".to_owned(), serde_json::json!("object"));
+    schema.insert(
+        "properties".to_owned(),
+        serde_json::Value::Object(properties),
+    );
+    if !required.is_empty() {
+        schema.insert("required".to_owned(), serde_json::Value::Array(required));
+    }
+    schema.insert("additionalProperties".to_owned(), serde_json::json!(false));
+    serde_json::Value::Object(schema).to_string()
+}
+
+/// Текст `$OUT_DIR/operations.rs`.
+fn operations_rs(catalog: &serde_json::Value, overlay: &serde_json::Value) -> String {
+    let funcs = as_array(catalog, CATALOG_PATH, "funcs");
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for operation in as_array(overlay, OVERLAY_PATH, "operations") {
+        let access = str_field(operation, OVERLAY_PATH, "access");
+        if access == "internal" {
+            continue;
+        }
+        let func_name = str_field(operation, OVERLAY_PATH, "func");
+        let func = funcs
+            .iter()
+            .find(|func| str_field(func, CATALOG_PATH, "name") == func_name)
+            .expect("функция проверена");
+        let tool = str_field(operation, OVERLAY_PATH, "tool");
+        let confirm = operation.get("confirm").and_then(|v| v.as_bool()) == Some(true);
+        let mut params = String::new();
+        for param in as_array(func, CATALOG_PATH, "params") {
+            let location = variant(str_field(param, CATALOG_PATH, "location"));
+            let required = param.get("required").and_then(|v| v.as_bool()) == Some(true);
+            params.push_str(&format!(
+                "ParamDef {{ name: {}, location: ParamLocation::{location}, required: {required}, kind: ParamKind::{}, description: {} }}, ",
+                lit(str_field(param, CATALOG_PATH, "name")),
+                kind_of(param),
+                lit(str_field(param, CATALOG_PATH, "description")),
+            ));
+        }
+        let body_template = match func.get("body_template") {
+            Some(template) => format!("Some({})", lit(&template.to_string())),
+            None => "None".to_owned(),
+        };
+        let method = variant(&str_field(func, CATALOG_PATH, "method").to_ascii_lowercase());
+        let entry = format!(
+            "    OperationDef {{ tool_name: {tool}, func: {func}, legacy_name: {legacy}, toolset: {toolset}, \
+             summary: {summary}, description: {description}, api: Api::{api}, method: HttpMethod::{method}, \
+             path: {path}, access: AccessLevel::{access}, confirm: {confirm}, params: &[{params}], \
+             body_template: {body_template}, input_schema: {schema} }},\n",
+            tool = lit(tool),
+            func = lit(func_name),
+            legacy = lit(&func_name.replace('.', "-")),
+            toolset = lit(str_field(operation, OVERLAY_PATH, "toolset")),
+            summary = lit(str_field(operation, OVERLAY_PATH, "summary")),
+            description = lit(str_field(func, CATALOG_PATH, "description")),
+            api = variant(str_field(func, CATALOG_PATH, "api")),
+            path = lit(str_field(func, CATALOG_PATH, "path")),
+            access = variant(access),
+            schema = lit(&input_schema(func, confirm)),
+        );
+        entries.push((tool.to_owned(), entry));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = String::from("/// Операции снимка, отсортированные по имени инструмента.\n");
+    out.push_str("pub static OPERATIONS: &[OperationDef] = &[\n");
+    for (_, entry) in &entries {
+        out.push_str(entry);
+    }
+    out.push_str("];\n\n/// Наборы инструментов в порядке дополнения.\n");
+    out.push_str("pub static TOOLSETS: &[ToolsetDef] = &[\n");
+    for toolset in as_array(overlay, OVERLAY_PATH, "toolsets") {
+        out.push_str(&format!(
+            "    ToolsetDef {{ slug: {}, description: {} }},\n",
+            lit(str_field(toolset, OVERLAY_PATH, "slug")),
+            lit(str_field(toolset, OVERLAY_PATH, "description")),
+        ));
+    }
+    out.push_str("];\n\n/// Базовые адреса служб из снимка.\n");
+    out.push_str("pub static APIS: &[(Api, &str)] = &[\n");
+    let apis = catalog
+        .get("apis")
+        .and_then(|value| value.as_object())
+        .expect("apis проверены");
+    for (key, url) in apis {
+        out.push_str(&format!(
+            "    (Api::{}, {}),\n",
+            variant(key),
+            lit(url.as_str().expect("адрес проверен"))
+        ));
+    }
+    out.push_str("];\n");
+    out
 }

@@ -1,14 +1,8 @@
-//! Подкоманды CLI `hostvds-com-mcp`.
+//! Подкоманды CLI. Каждая подкоманда живёт в своём модуле.
 
+pub mod auth;
+pub mod call;
+pub mod connect;
+pub mod jq_worker;
 pub mod serve;
-pub mod ui;
-
-use clap::Subcommand;
-
-#[derive(Debug, Subcommand)]
-pub enum Commands {
-    /// Run the MCP server over stdio.
-    Serve(serve::ServeArgs),
-    /// Manage profiles, credentials and the access level interactively.
-    Ui(ui::UiArgs),
-}
+pub mod tui;

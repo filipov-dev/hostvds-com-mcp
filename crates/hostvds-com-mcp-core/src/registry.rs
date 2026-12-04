@@ -1,683 +1,599 @@
 //! Реестр MCP-инструментов сервера.
 //!
-//! Строится из операций снимка ([`hostvds_com_api::generated::operations`]) с учётом уровня
-//! доступа профиля и включённых наборов: инструменты выше уровня и вне наборов не
-//! регистрируются, поэтому не видны в `tools/list` и не вызываются.
+//! Строится при запуске из `hostvds_com_api::spec::operations()` с учётом [`ServerOptions`]:
+//! инструменты выше `max_access` и вне включённых наборов не регистрируются, поэтому не видны
+//! в `tools/list` и не вызываются. Для незарегистрированных, но известных инструментов
+//! [`ToolRegistry::unavailable_reason`] объясняет, что их включает; для прежних имён
+//! (`servers-list`, до версии 0.3) — называет новое имя.
 //!
-//! Операции исполняются одним клиентом облака ([`OpenStackClient`]): аутентификация
-//! Keystone и повтор входа при устаревшем токене — внутри клиента.
+//! Схема аргументов инструмента — `input_schema` операции и необязательный фильтр ответа
+//! `jq` ([`crate::jq`]); у `create_keypair` ещё файловые аргументы
+//! ([`crate::request::KEYPAIR_FILE_ARGS`]).
 //!
-//! Имя инструмента — имя операции с точкой, заменённой на дефис ([`tool_name`]):
-//! точки в именах MCP-инструментов не допускаются. При вызове принимаются оба
-//! написания.
+//! Кроме операций, всегда (независимо от наборов) регистрируются `api_search` (поиск по всем
+//! операциям, только чтение) и `api_request` (запрос к любому пути облака в пределах уровня
+//! доступа сервера; аннотации — по максимальному уровню).
 //!
-//! Граница безопасности `run_operation`: обязательные параметры и `confirm`
-//! проверяются до запроса; у destructive-операций с `confirm` запрос не отправляется,
-//! пока в аргументах нет `confirm: true` — это проверяется здесь, а не в облаке.
+//! В режиме динамических наборов ([`ServerOptions::dynamic_toolsets`]) реестр — снимок для
+//! текущего списка включённых наборов: сервер пересобирает его через
+//! [`ToolRegistry::with_toolsets`] при `enable_toolset`/`disable_toolset`. Пустой список в этом
+//! режиме означает «ни одного набора», а не все наборы.
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use hostvds_com_api::client::{HttpMethod, OpenStackClient};
-use hostvds_com_api::generated::operations;
-use hostvds_com_api::spec::{AccessLevel, Api, FuncDef, OperationSpec, ParamKind, ParamLocation};
+use hostvds_com_api::spec::{AccessLevel, HttpMethod, OperationDef, find, find_legacy, operations};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
-/// Имя инструмента для операции облака: точка заменяется на дефис.
-pub fn tool_name(func: &str) -> String {
-    func.replace('.', "-")
+use crate::ServerOptions;
+use crate::api_request::{API_REQUEST_TOOL, api_request_tool};
+use crate::api_search::{API_SEARCH_TOOL, api_search_tool};
+use crate::dynamic_toolsets::{
+    DISABLE_TOOLSET_TOOL, ENABLE_TOOLSET_TOOL, LIST_TOOLSETS_TOOL, disable_toolset_tool,
+    enable_toolset_tool, list_toolsets_tool,
+};
+use crate::jq::{JQ_ARG, add_jq_argument};
+use crate::request::{KEYPAIR_TOOL, add_keypair_file_args};
+use crate::toolsets::{effective_toolsets, normalize_toolsets};
+
+/// Имя бинарника для подсказок агенту.
+pub const BIN: &str = "hostvds-com-mcp";
+
+/// Что выполняет инструмент.
+#[derive(Debug, Clone, Copy)]
+pub enum ToolKind {
+    /// Операция облака из снимка спецификации.
+    Operation(&'static OperationDef),
+    /// `api_request`: запрос к произвольному пути облака.
+    ApiRequest,
+    /// `api_search`: поиск по таблице операций, без обращения к облаку.
+    ApiSearch,
+    /// `list_toolsets`: наборы инструментов и какие из них включены (динамический режим).
+    ListToolsets,
+    /// `enable_toolset`: включить набор (динамический режим).
+    EnableToolset,
+    /// `disable_toolset`: выключить набор (динамический режим).
+    DisableToolset,
 }
 
-/// Набор инструментов, доступных при заданном уровне и списках наборов.
-///
-/// `toolsets = None` — все наборы; пустой список — ни одного.
-pub fn build_tools(level: AccessLevel, toolsets: Option<&[String]>) -> Vec<Tool> {
-    let allowed: Option<BTreeSet<&str>> =
-        toolsets.map(|names| names.iter().map(String::as_str).collect());
-    operations()
-        .into_iter()
-        .filter(|(operation, _)| level.allows(operation.access))
-        .filter(|(operation, _)| {
-            allowed
-                .as_ref()
-                .is_none_or(|allowed| operation_included(operation, allowed))
-        })
-        .map(|(operation, func)| operation_tool(&operation, &func))
-        .collect()
+/// Зарегистрированный инструмент: описание для `tools/list` и обработчик.
+#[derive(Debug, Clone)]
+pub struct RegisteredTool {
+    pub tool: Tool,
+    pub kind: ToolKind,
+    /// Уровень доступа инструмента; у `api_request` — максимальный уровень сервера.
+    pub access: AccessLevel,
 }
 
-fn operation_included(operation: &OperationSpec, allowed: &BTreeSet<&str>) -> bool {
-    operation
-        .toolset
-        .as_deref()
-        .is_some_and(|toolset| allowed.contains(toolset))
+/// Набор инструментов, доступных при заданных [`ServerOptions`].
+#[derive(Debug, Clone)]
+pub struct ToolRegistry {
+    tools: Vec<RegisteredTool>,
+    index: HashMap<String, usize>,
+    /// Включённые наборы (slug).
+    toolsets: Vec<String>,
+    max_access: AccessLevel,
+    /// Режим динамических наборов ([`ServerOptions::dynamic_toolsets`]).
+    dynamic: bool,
 }
 
-/// Инструмент операции: схема из параметров функции плюс `confirm` для опасных,
-/// описание для агента с уровнем доступа.
-fn operation_tool(operation: &OperationSpec, func: &FuncDef) -> Tool {
-    let mut properties = JsonObject::new();
-    let mut required = Vec::new();
-    for param in &func.params {
-        let kind = match param.kind {
-            Some(ParamKind::Integer) => "integer",
-            Some(ParamKind::Boolean) => "boolean",
-            Some(ParamKind::String) | None => "string",
+impl ToolRegistry {
+    /// Строит реестр. Ошибка — неизвестный набор инструментов или некорректная схема
+    /// в сгенерированной таблице (последнее — ошибка генератора).
+    pub fn new(options: &ServerOptions) -> Result<Self, String> {
+        let selected = match &options.toolsets {
+            Some(names) => Some(normalize_toolsets(names)?),
+            None => None,
         };
-        properties.insert(
-            param.name.clone(),
-            json!({
-                "type": kind,
-                "description": param.description,
-            }),
-        );
-        if param.required {
-            required.push(Value::String(param.name.clone()));
+        let toolsets = if options.dynamic_toolsets {
+            selected.unwrap_or_default()
+        } else {
+            effective_toolsets(selected.as_deref())
+        };
+        Self {
+            tools: Vec::new(),
+            index: HashMap::new(),
+            toolsets,
+            max_access: options.max_access,
+            dynamic: options.dynamic_toolsets,
         }
+        .populate()
     }
-    if operation.confirm {
-        properties.insert(
-            "confirm".to_owned(),
-            json!({
-                "type": "boolean",
-                "description": "Set to true to confirm this irreversible operation. \
-                                Without it nothing is executed.",
-            }),
-        );
-        required.push(Value::String("confirm".to_owned()));
-    }
-    let mut schema = JsonObject::new();
-    schema.insert("type".to_owned(), json!("object"));
-    schema.insert("properties".to_owned(), Value::Object(properties));
-    schema.insert("required".to_owned(), Value::Array(required));
 
-    let mut description = String::new();
-    if !operation.summary.is_empty() {
-        description.push_str(operation.summary.trim());
-        description.push_str("\n\n");
+    /// Тот же реестр с другим списком включённых наборов (динамический режим).
+    /// Ошибка — неизвестный набор.
+    pub fn with_toolsets(&self, toolsets: &[String]) -> Result<Self, String> {
+        let toolsets = normalize_toolsets(toolsets)?;
+        Self {
+            tools: Vec::new(),
+            index: HashMap::new(),
+            toolsets: if self.dynamic {
+                toolsets
+            } else {
+                effective_toolsets(Some(&toolsets))
+            },
+            max_access: self.max_access,
+            dynamic: self.dynamic,
+        }
+        .populate()
     }
-    if !func.description.is_empty() {
-        description.push_str(func.description.trim());
-        description.push_str("\n\n");
+
+    /// Заполняет пустой реестр инструментами по его настройкам.
+    fn populate(self) -> Result<Self, String> {
+        let mut registry = self;
+        let max_access = registry.max_access;
+        for op in operations() {
+            if registry.operation_enabled(op) {
+                let tool = operation_tool(op)?;
+                registry.push(RegisteredTool {
+                    tool,
+                    kind: ToolKind::Operation(op),
+                    access: op.access,
+                });
+            }
+        }
+        for name in [
+            API_REQUEST_TOOL,
+            API_SEARCH_TOOL,
+            LIST_TOOLSETS_TOOL,
+            ENABLE_TOOLSET_TOOL,
+            DISABLE_TOOLSET_TOOL,
+        ] {
+            if find(name).is_some() {
+                return Err(format!(
+                    "operation `{name}` clashes with the built-in tool of the same name"
+                ));
+            }
+        }
+        registry.push(RegisteredTool {
+            tool: api_request_tool(max_access),
+            kind: ToolKind::ApiRequest,
+            access: max_access,
+        });
+        registry.push(RegisteredTool {
+            tool: api_search_tool(),
+            kind: ToolKind::ApiSearch,
+            access: AccessLevel::Read,
+        });
+        if registry.dynamic {
+            // Управление наборами меняет только список инструментов этого сервера,
+            // облака не касается — уровень чтения.
+            for (tool, kind) in [
+                (list_toolsets_tool(), ToolKind::ListToolsets),
+                (enable_toolset_tool(), ToolKind::EnableToolset),
+                (disable_toolset_tool(), ToolKind::DisableToolset),
+            ] {
+                registry.push(RegisteredTool {
+                    tool,
+                    kind,
+                    access: AccessLevel::Read,
+                });
+            }
+        }
+        Ok(registry)
     }
-    description.push_str("Access: ");
-    description.push_str(match operation.access {
+
+    fn operation_enabled(&self, op: &OperationDef) -> bool {
+        self.max_access.allows(op.access) && self.toolset_enabled(op.toolset)
+    }
+
+    /// Включён ли набор `slug`.
+    pub fn toolset_enabled(&self, slug: &str) -> bool {
+        self.toolsets.iter().any(|name| name == slug)
+    }
+
+    /// Включённые наборы (slug).
+    pub fn enabled_toolsets(&self) -> &[String] {
+        &self.toolsets
+    }
+
+    /// Максимальный уровень доступа сервера.
+    pub fn max_access(&self) -> AccessLevel {
+        self.max_access
+    }
+
+    /// Режим динамических наборов: наборы включаются инструментом `enable_toolset`.
+    pub fn is_dynamic(&self) -> bool {
+        self.dynamic
+    }
+
+    fn push(&mut self, tool: RegisteredTool) {
+        self.index
+            .insert(tool.tool.name.to_string(), self.tools.len());
+        self.tools.push(tool);
+    }
+
+    /// Зарегистрированные инструменты в порядке регистрации: операции по имени, затем
+    /// `api_request`, `api_search` и инструменты динамических наборов.
+    pub fn iter(&self) -> impl Iterator<Item = &RegisteredTool> {
+        self.tools.iter()
+    }
+
+    /// Описания инструментов для `tools/list`.
+    pub fn tools(&self) -> Vec<Tool> {
+        self.tools.iter().map(|t| t.tool.clone()).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.tools.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&RegisteredTool> {
+        self.index.get(name).and_then(|&i| self.tools.get(i))
+    }
+
+    /// Почему известный инструмент не зарегистрирован; `None` — инструмент неизвестен или
+    /// зарегистрирован.
+    pub fn unavailable_reason(&self, name: &str) -> Option<String> {
+        if self.get(name).is_some() {
+            return None;
+        }
+        if find(name).is_none()
+            && let Some(op) = find_legacy(name)
+        {
+            // Прежнее имя (до версии 0.3): агент мог запомнить его из старой сессии.
+            let mut reason = format!(
+                "tool `{name}` was renamed to `{}` (tool names are snake_case since version \
+                 0.3); call `{}` instead",
+                op.tool_name, op.tool_name
+            );
+            if let Some(more) = self.unavailable_reason(op.tool_name) {
+                reason.push_str(". Note: ");
+                reason.push_str(&more);
+            }
+            return Some(reason);
+        }
+        let op = find(name)?;
+        if !self.max_access.allows(op.access) {
+            return Some(format!(
+                "tool `{name}` is disabled: it {} resources in the cloud and the server runs \
+                 with {} access. Ask the user to {} if this change is intended",
+                access_verb(op.access),
+                access_name(self.max_access),
+                access_hint(op.access),
+            ));
+        }
+        if !self.toolset_enabled(op.toolset) {
+            if self.dynamic {
+                return Some(format!(
+                    "tool `{name}` belongs to toolset `{slug}`, which is not enabled: call \
+                     `{ENABLE_TOOLSET_TOOL}` with `toolset: \"{slug}\"` first, or call the same \
+                     operation with `api_request` ({} {})",
+                    op.method.as_str(),
+                    op.service_path(),
+                    slug = op.toolset,
+                ));
+            }
+            return Some(format!(
+                "tool `{name}` belongs to toolset `{}`, which is not enabled (enabled: {}): call \
+                 the same operation with `api_request` ({} {}), or ask the user to enable the \
+                 toolset {}",
+                op.toolset,
+                self.toolsets.join(", "),
+                op.method.as_str(),
+                op.service_path(),
+                settings_change(),
+            ));
+        }
+        None
+    }
+}
+
+/// Описание MCP-инструмента для операции.
+///
+/// Схема — `input_schema` операции плюс `jq` (у `create_keypair` — и файловые аргументы),
+/// описание — `summary`, `description`, путь в облаке и уровень доступа.
+pub fn operation_tool(op: &'static OperationDef) -> Result<Tool, String> {
+    let mut schema: JsonObject = serde_json::from_str(op.input_schema)
+        .map_err(|err| format!("{}: invalid input schema: {err}", op.tool_name))?;
+    if schema
+        .get("properties")
+        .and_then(|properties| properties.get(JQ_ARG))
+        .is_some()
+    {
+        return Err(format!(
+            "{}: parameter `{JQ_ARG}` clashes with the response filter argument",
+            op.tool_name
+        ));
+    }
+    if op.tool_name == KEYPAIR_TOOL {
+        add_keypair_file_args(&mut schema);
+    }
+    add_jq_argument(&mut schema);
+
+    let summary = op.summary.trim();
+    let mut description = summary.to_owned();
+    let details = op.description.trim();
+    if !details.is_empty() && details != summary {
+        if !description.is_empty() {
+            description.push_str("\n\n");
+        }
+        description.push_str(details);
+    }
+    description.push_str(&format!(
+        "\n\nCloud request: {} {}.",
+        op.method.as_str(),
+        op.service_path()
+    ));
+    description.push_str("\n\nAccess: ");
+    description.push_str(match op.access {
         AccessLevel::Read => "read-only.",
-        AccessLevel::Write => "write (creates or changes data).",
-        // В операциях, попавших в инструменты, Internal не встречается: генератор
-        // исключает его, а вызов идёт по таблице операций.
-        AccessLevel::Destructive | AccessLevel::Internal => {
-            "destructive (makes irreversible changes)."
+        AccessLevel::Write => "write (creates or changes cloud resources).",
+        AccessLevel::Destructive => {
+            "destructive (deletes cloud resources or makes irreversible changes)."
         }
     });
-    if operation.confirm {
-        description.push_str(" Requires `confirm: true` in the arguments.");
+    if op.confirm {
+        description.push_str(" Requires `confirm: true`: without it nothing is executed.");
     }
 
-    let summary = operation.summary.trim();
-    let mut tool = Tool::new(tool_name(&func.name), description, Arc::new(schema));
+    let mut tool = Tool::new(op.tool_name, description, Arc::new(schema));
     if !summary.is_empty() {
         tool.title = Some(summary.to_owned());
     }
-    tool.annotations = Some(annotations(summary, operation.access));
-    tool
+    tool.annotations = Some(annotations(op));
+    Ok(tool)
 }
 
-/// Аннотации по уровню доступа: как у соседних серверов — чтение только для чтения,
-/// запись меняет данные, destructive меняет необратимо.
-fn annotations(summary: &str, access: AccessLevel) -> ToolAnnotations {
-    let mut annotations = if summary.is_empty() {
+/// Аннотации по уровню доступа. `idempotentHint` имеет смысл только для изменяющих
+/// инструментов: `PUT` и `DELETE` идемпотентны, `POST` и `PATCH` — нет.
+fn annotations(op: &OperationDef) -> ToolAnnotations {
+    let summary = op.summary.trim();
+    let base = if summary.is_empty() {
         ToolAnnotations::new()
     } else {
         ToolAnnotations::with_title(summary)
-    };
-    annotations.read_only_hint = Some(access == AccessLevel::Read);
-    annotations.destructive_hint = Some(access == AccessLevel::Destructive);
-    annotations
-}
-
-/// Находит операцию с функцией по имени инструмента или имени функции.
-fn find(func_or_tool: &str) -> Option<(OperationSpec, Arc<FuncDef>)> {
-    operations()
-        .into_iter()
-        .find(|(_, func)| func.name == func_or_tool || tool_name(&func.name) == func_or_tool)
-}
-
-/// Подготовленный вызов: в какую службу облака и с какими параметрами.
-#[derive(Debug, Clone)]
-pub struct PreparedCall {
-    /// Имя операции каталога.
-    pub func: String,
-    /// Служба облака.
-    pub api: Api,
-    /// Метод запроса.
-    pub method: HttpMethod,
-    /// Путь с подставленными `path`-параметрами.
-    pub path: String,
-    /// Параметры строки запроса.
-    pub query: Vec<(String, String)>,
-    /// JSON-тело: шаблон функции, заполненный аргументами.
-    pub body: Option<Value>,
-}
-
-/// Значение аргумента, приведённое к типу параметра тела.
-fn typed_value(
-    param_name: &str,
-    param: &hostvds_com_api::spec::ParamDef,
-    value: &Value,
-    func: &FuncDef,
-) -> Result<Value, String> {
-    match param.kind {
-        Some(ParamKind::Integer) => match value {
-            Value::Number(_) => Ok(value.clone()),
-            Value::String(text) => text
-                .parse::<i64>()
-                .map(|parsed| json!(parsed))
-                .map_err(|_| {
-                    format!(
-                        "parameter `{param_name}` of `{}` must be an integer, got `{text}`",
-                        tool_name(&func.name)
-                    )
-                }),
-            _ => Err(format!(
-                "parameter `{param_name}` of `{}` must be an integer",
-                tool_name(&func.name)
-            )),
-        },
-        Some(ParamKind::Boolean) => match value {
-            Value::Bool(_) => Ok(value.clone()),
-            Value::String(text) => match text.as_str() {
-                "true" => Ok(json!(true)),
-                "false" => Ok(json!(false)),
-                _ => Err(format!(
-                    "parameter `{param_name}` of `{}` must be `true` or `false`, got `{text}`",
-                    tool_name(&func.name)
-                )),
-            },
-            _ => Err(format!(
-                "parameter `{param_name}` of `{}` must be a boolean",
-                tool_name(&func.name)
-            )),
-        },
-        Some(ParamKind::String) | None => Ok(Value::String(value_to_param(value))),
+    }
+    .open_world(true);
+    let idempotent = matches!(op.method, HttpMethod::Put | HttpMethod::Delete);
+    match op.access {
+        AccessLevel::Read => base.read_only(true),
+        AccessLevel::Write => base
+            .read_only(false)
+            .destructive(false)
+            .idempotent(idempotent),
+        AccessLevel::Destructive => base
+            .read_only(false)
+            .destructive(true)
+            .idempotent(idempotent),
     }
 }
 
-/// Заполняет шаблон тела аргументами. Возвращает `None` для листа-ссылки на не
-/// переданный параметр: такой узел удаляется. `null` шаблона — константа, она
-/// остаётся `null` в теле. `{"const": ...}` копирует константу как есть.
-fn apply_template(template: &Value, args: &Map<String, Value>) -> Option<Value> {
-    match template {
-        Value::String(leaf) => args.get(leaf).cloned(),
-        Value::Array(items) => Some(Value::Array(
-            items
-                .iter()
-                .filter_map(|item| apply_template(item, args))
-                .collect(),
-        )),
-        Value::Object(map) => {
-            // Константа: {"const": значение} — само значение.
-            if map.len() == 1
-                && let Some(constant) = map.get("const")
-            {
-                return Some(constant.clone());
-            }
-            let mut filled = Map::new();
-            for (key, value) in map {
-                if let Some(filled_value) = apply_template(value, args) {
-                    filled.insert(key.clone(), filled_value);
-                }
-            }
-            Some(Value::Object(filled))
-        }
-        // null и остальные значения шаблона — константы.
-        other => Some(other.clone()),
+/// Схема инструмента как JSON (для `api_search` с `tool_name`): та же, что в `tools/list`.
+pub fn tool_schema(op: &'static OperationDef) -> Value {
+    operation_tool(op)
+        .map(|tool| Value::Object((*tool.input_schema).clone()))
+        .unwrap_or(Value::Null)
+}
+
+pub(crate) fn access_verb(access: AccessLevel) -> &'static str {
+    match access {
+        AccessLevel::Read => "reads",
+        AccessLevel::Write => "creates or changes",
+        AccessLevel::Destructive => "deletes or irreversibly changes",
     }
 }
 
-/// Собирает вызов из аргументов инструмента.
-///
-/// Обязательные параметры отсутствуют → понятная ошибка агенту; `confirm` в запрос
-/// облака не уходит — он проверяется отдельно.
-pub fn build_call(func_or_tool: &str, args: &Map<String, Value>) -> Result<PreparedCall, String> {
-    let (operation, func) =
-        find(func_or_tool).ok_or_else(|| format!("unknown tool `{func_or_tool}`"))?;
-
-    if operation.confirm {
-        let confirmed = args.get("confirm").and_then(Value::as_bool);
-        if confirmed != Some(true) {
-            return Err(format!(
-                "operation `{}` requires `confirm: true` in the arguments: nothing was executed",
-                tool_name(&func.name)
-            ));
-        }
-    }
-
-    let method = http_method(&func.method, func_or_tool)?;
-    let mut path = func.path.clone();
-    let mut query = Vec::new();
-    let mut body_args = Map::new();
-    for param in &func.params {
-        let value = match args.get(&param.name) {
-            Some(Value::Null) | None => {
-                if param.required {
-                    return Err(format!(
-                        "parameter `{}` is required for `{}`",
-                        param.name,
-                        tool_name(&func.name)
-                    ));
-                }
-                continue;
-            }
-            Some(value) => value,
-        };
-        match param.location {
-            ParamLocation::Path => {
-                let value = value_to_param(value);
-                if value.contains(['/', '?', '#']) {
-                    return Err(format!(
-                        "parameter `{}` goes into the request path and must not contain `/`, `?` or `#`",
-                        param.name
-                    ));
-                }
-                path = path.replace(&format!("{{{}}}", param.name), &value);
-            }
-            ParamLocation::Query => {
-                query.push((param.name.clone(), value_to_param(value)));
-            }
-            ParamLocation::Body => {
-                let typed = typed_value(&param.name, param, value, &func)?;
-                body_args.insert(param.name.clone(), typed);
-            }
-        }
-    }
-    if path.contains('{') {
-        return Err(format!(
-            "missing a required path parameter for `{}`",
-            tool_name(&func.name)
-        ));
-    }
-
-    // Тело: шаблон функции, заполненный аргументами; без шаблона — плоское тело
-    // из аргументов (у операций снимка шаблоны есть у всех операций с телом).
-    let body = match &func.body_template {
-        Some(template) => apply_template(template, &body_args),
-        None => (!body_args.is_empty()).then_some(Value::Object(body_args)),
-    };
-
-    Ok(PreparedCall {
-        func: func.name.clone(),
-        api: func.api,
-        method,
-        path,
-        query,
-        body,
-    })
-}
-
-fn http_method(method: &str, func: &str) -> Result<HttpMethod, String> {
-    match method {
-        "GET" => Ok(HttpMethod::Get),
-        "POST" => Ok(HttpMethod::Post),
-        "PUT" => Ok(HttpMethod::Put),
-        "DELETE" => Ok(HttpMethod::Delete),
-        other => Err(format!("function `{func}`: unsupported method {other}")),
+/// Название уровня доступа для сообщений и инструкций.
+pub fn access_name(access: AccessLevel) -> &'static str {
+    match access {
+        AccessLevel::Read => "read-only",
+        AccessLevel::Write => "write",
+        AccessLevel::Destructive => "destructive",
     }
 }
 
-fn value_to_param(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        Value::Bool(true) => "true".to_owned(),
-        Value::Bool(false) => "false".to_owned(),
-        // Остальные типы агенту передавать нечего: схемы инструментов описаны
-        // строками, но на всякий случай сериализуем явно.
-        other => other.to_string(),
+/// Где настройки сервера: в профиле, его меняет `hostvds-com-mcp ui`.
+pub fn settings_place() -> String {
+    format!("for the server's profile (`{BIN} ui`)")
+}
+
+/// Где пользователь меняет настройку и что перезапускает; фраза продолжает «allow …».
+pub fn settings_change() -> String {
+    format!("{} and restart the MCP client", settings_place())
+}
+
+/// Что пользователь делает, чтобы включить уровень `access`; фраза продолжает «Ask the user
+/// to …».
+pub fn access_hint(access: AccessLevel) -> String {
+    match access {
+        AccessLevel::Read => "keep the read-only access".to_owned(),
+        level => format!(
+            "allow `{}` access {}",
+            access_name(level),
+            settings_change()
+        ),
     }
-}
-
-/// Клиент облака: один аккаунт, один токен.
-pub struct ToolClients {
-    pub openstack: Arc<OpenStackClient>,
-}
-
-impl ToolClients {
-    pub fn new(openstack: Arc<OpenStackClient>) -> Self {
-        Self { openstack }
-    }
-}
-
-/// Выполняет инструмент: подтверждение и обязательные параметры — до запроса,
-/// затем вызов облака. Ошибки возвращаются текстом без секретов.
-pub async fn run_operation(
-    clients: &ToolClients,
-    func_or_tool: &str,
-    args: &Map<String, Value>,
-) -> Result<Value, String> {
-    let prepared = build_call(func_or_tool, args)?;
-    clients
-        .openstack
-        .call(
-            prepared.api,
-            prepared.method,
-            &prepared.path,
-            &prepared.query,
-            prepared.body.as_ref(),
-        )
-        .await
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    use hostvds_com_api::spec::toolsets;
+
     use super::*;
-    use hostvds_com_api::credentials::{CredentialStore, InMemoryStore, OpenStackCredentials};
-    use std::sync::Arc;
 
-    fn names(level: AccessLevel, toolsets: Option<&[String]>) -> Vec<String> {
-        build_tools(level, toolsets)
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect()
+    fn options(max_access: AccessLevel, toolsets: Option<&[&str]>) -> ServerOptions {
+        ServerOptions {
+            max_access,
+            toolsets: toolsets.map(|t| t.iter().map(|s| s.to_string()).collect()),
+            ..ServerOptions::default()
+        }
+    }
+
+    /// Число инструментов: операции уровня и наборов плюс `api_request` и `api_search`.
+    fn count(access: AccessLevel, toolsets: &[&str]) -> usize {
+        operations()
+            .iter()
+            .filter(|op| access.allows(op.access) && toolsets.contains(&op.toolset))
+            .count()
+            + BUILT_IN
+    }
+
+    const BUILT_IN: usize = 2;
+
+    fn all_slugs() -> Vec<&'static str> {
+        toolsets().iter().map(|t| t.slug).collect()
     }
 
     #[test]
-    fn read_level_registers_only_read_tools() {
-        let tools = names(AccessLevel::Read, None);
-        assert!(
-            tools.contains(&"servers-list".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"servers-get".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"volumes-list".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"images-list".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"servers-console".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"servers-create".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"servers-delete".to_owned()),
-            "tools: {tools:?}"
-        );
-        // Аутентификация — internal, в инструменты не попадает.
-        assert!(
-            !tools.contains(&"identity-token".to_owned()),
-            "tools: {tools:?}"
-        );
+    fn schemas_match_operations() {
+        assert!(!operations().is_empty());
+        for op in operations() {
+            let tool = operation_tool(op).unwrap();
+            assert_eq!(tool.name, op.tool_name);
+            let expected: Value = serde_json::from_str(op.input_schema).unwrap();
+            let mut actual = Value::Object((*tool.input_schema).clone());
+            assert_eq!(actual["type"], "object", "{}", op.tool_name);
+            let props = actual["properties"].as_object_mut().unwrap();
+            assert!(props.remove(JQ_ARG).is_some(), "{}", op.tool_name);
+            if op.tool_name == KEYPAIR_TOOL {
+                for name in crate::request::KEYPAIR_FILE_ARGS {
+                    assert!(props.remove(*name).is_some(), "{name}");
+                }
+            }
+            assert_eq!(actual, expected, "{}", op.tool_name);
+            assert_eq!(actual["additionalProperties"], false, "{}", op.tool_name);
+
+            let description = tool.description.as_deref().unwrap();
+            assert!(description.contains("Access: "), "{}", op.tool_name);
+            assert!(description.contains(&op.service_path()), "{}", op.tool_name);
+            assert_eq!(
+                description.contains("`confirm: true`"),
+                op.confirm,
+                "{}",
+                op.tool_name
+            );
+            assert_eq!(
+                tool.title.as_deref(),
+                Some(op.summary.trim()),
+                "{}",
+                op.tool_name
+            );
+        }
     }
 
     #[test]
-    fn write_level_opens_create_and_power() {
-        let tools = names(AccessLevel::Write, None);
-        assert!(
-            tools.contains(&"servers-create".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"servers-start".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"volumes-attach".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            tools.contains(&"floatingips-create".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"servers-rebuild".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"servers-delete".to_owned()),
-            "tools: {tools:?}"
-        );
-    }
-
-    #[test]
-    fn destructive_level_opens_confirm_tools() {
-        let tools = build_tools(AccessLevel::Destructive, None);
-        let names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
-        assert!(
-            names.contains(&"servers-delete".to_owned()),
-            "tools: {names:?}"
-        );
-        assert!(
-            names.contains(&"servers-rebuild".to_owned()),
-            "tools: {names:?}"
-        );
-        for tool in &tools {
-            let annotations = tool.annotations.as_ref().expect("annotations");
-            if tool.name == "servers-delete" || tool.name == "servers-rebuild" {
-                assert_eq!(annotations.read_only_hint, Some(false));
-                assert_eq!(annotations.destructive_hint, Some(true));
-                let required = tool
-                    .input_schema
-                    .get("required")
-                    .and_then(Value::as_array)
-                    .expect("required");
-                assert!(
-                    required.iter().any(|value| value == "confirm"),
-                    "confirm not required for {}: {:?}",
-                    tool.name,
-                    tool.input_schema
-                );
+    fn annotations_follow_access_level() {
+        for op in operations() {
+            let tool = operation_tool(op).unwrap();
+            let a = tool.annotations.as_ref().unwrap();
+            assert_eq!(a.open_world_hint, Some(true));
+            match op.access {
+                AccessLevel::Read => {
+                    assert_eq!(a.read_only_hint, Some(true), "{}", op.tool_name);
+                    assert_eq!(a.destructive_hint, None, "{}", op.tool_name);
+                }
+                AccessLevel::Write | AccessLevel::Destructive => {
+                    assert_eq!(a.read_only_hint, Some(false), "{}", op.tool_name);
+                    assert_eq!(
+                        a.destructive_hint,
+                        Some(op.access == AccessLevel::Destructive),
+                        "{}",
+                        op.tool_name
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn toolsets_filter() {
-        let tools = names(AccessLevel::Read, Some(&["volumes".to_owned()]));
-        assert!(
-            tools.contains(&"volumes-list".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"servers-list".to_owned()),
-            "tools: {tools:?}"
-        );
-        assert!(
-            !tools.contains(&"routers-list".to_owned()),
-            "tools: {tools:?}"
-        );
+    fn access_filtering() {
+        let slugs = all_slugs();
+        let read = ToolRegistry::new(&options(AccessLevel::Read, None)).unwrap();
+        assert_eq!(read.len(), count(AccessLevel::Read, &slugs));
+        assert!(read.iter().all(|t| t.access == AccessLevel::Read));
+        assert!(read.get("list_servers").is_some());
+        assert!(read.get("get_server_console").is_some());
+        assert!(read.get("start_server").is_none());
+        assert!(read.get("delete_server").is_none());
+
+        let write = ToolRegistry::new(&options(AccessLevel::Write, None)).unwrap();
+        assert_eq!(write.len(), count(AccessLevel::Write, &slugs));
+        assert!(write.get("start_server").is_some());
+        assert!(write.get("delete_server").is_none());
+
+        let destructive = ToolRegistry::new(&options(AccessLevel::Destructive, None)).unwrap();
+        assert_eq!(destructive.len(), operations().len() + BUILT_IN);
+        assert!(read.len() < write.len() && write.len() < destructive.len());
     }
 
     #[test]
-    fn missing_required_param_is_reported() {
-        // servers.delete требует server_id; confirm при этом тоже обязателен — но
-        // проверка confirm идёт первой.
-        let error = build_call("servers-delete", &Map::new()).unwrap_err();
-        assert!(error.contains("confirm"), "error: {error}");
-        assert!(error.contains("nothing was executed"), "error: {error}");
+    fn toolset_filtering() {
+        // Без выбора — все наборы, как до версии 0.3.
+        let default = ToolRegistry::new(&options(AccessLevel::Destructive, None)).unwrap();
+        assert_eq!(default.enabled_toolsets().len(), toolsets().len());
+        let empty = ToolRegistry::new(&options(AccessLevel::Destructive, Some(&[]))).unwrap();
+        assert_eq!(empty.len(), default.len());
 
-        let mut args = Map::new();
-        args.insert("confirm".to_owned(), Value::Bool(true));
-        let error = build_call("servers-delete", &args).unwrap_err();
-        assert!(error.contains("server_id"), "error: {error}");
+        let chosen =
+            ToolRegistry::new(&options(AccessLevel::Read, Some(&["volumes", " images "]))).unwrap();
+        assert!(chosen.iter().all(|t| match t.kind {
+            ToolKind::Operation(op) => op.toolset == "volumes" || op.toolset == "images",
+            ToolKind::ApiRequest | ToolKind::ApiSearch => true,
+            ToolKind::ListToolsets | ToolKind::EnableToolset | ToolKind::DisableToolset => false,
+        }));
+        assert!(chosen.get("list_servers").is_none());
+        assert!(chosen.get("list_volumes").is_some());
+        assert!(chosen.get("api_request").is_some());
+        assert!(chosen.get("api_search").is_some());
+
+        let err = ToolRegistry::new(&options(AccessLevel::Read, Some(&["Серверы"]))).unwrap_err();
+        assert!(err.contains("unknown toolset `Серверы`"), "{err}");
     }
 
     #[test]
-    fn unknown_tool_is_reported() {
-        assert!(build_call("no-such-tool", &Map::new()).is_err());
+    fn built_in_tools_follow_server_access() {
+        for (access, read_only, destructive) in [
+            (AccessLevel::Read, Some(true), None),
+            (AccessLevel::Write, Some(false), Some(false)),
+            (AccessLevel::Destructive, Some(false), Some(true)),
+        ] {
+            let registry = ToolRegistry::new(&options(access, None)).unwrap();
+            let request = registry.get("api_request").unwrap();
+            assert!(matches!(request.kind, ToolKind::ApiRequest));
+            assert_eq!(request.access, access);
+            let a = request.tool.annotations.as_ref().unwrap();
+            assert_eq!(
+                (a.read_only_hint, a.destructive_hint),
+                (read_only, destructive),
+                "{access:?}"
+            );
+            let search = registry.get("api_search").unwrap();
+            assert_eq!(search.access, AccessLevel::Read);
+        }
     }
 
     #[test]
-    fn build_call_substitutes_path_and_template() {
-        // servers.create: шаблон тела с сервером, необязательный key_name удалён.
-        let mut args = Map::new();
-        args.insert("name".to_owned(), Value::String("web".to_owned()));
-        args.insert("image_id".to_owned(), Value::String("IMG1".to_owned()));
-        args.insert("flavor_id".to_owned(), Value::String("FL1".to_owned()));
-        let prepared = build_call("servers-create", &args).unwrap();
-        assert_eq!(prepared.path, "/v2.1/servers");
-        assert!(matches!(prepared.method, HttpMethod::Post));
-        let body = prepared.body.expect("тело create");
-        assert_eq!(body["server"]["name"], json!("web"));
-        assert_eq!(body["server"]["imageRef"], json!("IMG1"));
-        assert_eq!(body["server"]["flavorRef"], json!("FL1"));
+    fn unavailable_reasons() {
+        let read = ToolRegistry::new(&options(AccessLevel::Read, None)).unwrap();
+        let reason = read.unavailable_reason("start_server").unwrap();
+        assert!(reason.contains("`write` access"), "{reason}");
+        assert!(reason.contains("hostvds-com-mcp ui"), "{reason}");
+        let reason = read.unavailable_reason("delete_server").unwrap();
+        assert!(reason.contains("`destructive` access"), "{reason}");
+        assert!(read.unavailable_reason("list_servers").is_none());
+        assert!(read.unavailable_reason("no_such_tool").is_none());
+
+        // Прежние имена называют новое.
+        let reason = read.unavailable_reason("servers-list").unwrap();
+        assert!(reason.contains("renamed to `list_servers`"), "{reason}");
+        let reason = read.unavailable_reason("servers-delete").unwrap();
         assert!(
-            body["server"].get("key_name").is_none(),
-            "необязательный key_name должен быть удалён: {body}"
+            reason.contains("`delete_server`") && reason.contains("`destructive` access"),
+            "{reason}"
         );
 
-        // С key_name лист появляется.
-        args.insert("key_name".to_owned(), Value::String("mykey".to_owned()));
-        let prepared = build_call("servers-create", &args).unwrap();
-        let body = prepared.body.expect("тело create");
-        assert_eq!(body["server"]["key_name"], json!("mykey"));
-    }
-
-    #[test]
-    fn build_call_handles_actions_and_typed_values() {
-        // servers.start: тело {"start": null}.
-        let mut args = Map::new();
-        args.insert("server_id".to_owned(), Value::String("SRV1".to_owned()));
-        let prepared = build_call("servers-start", &args).unwrap();
-        assert_eq!(prepared.path, "/v2.1/servers/SRV1/action");
-        let body = prepared.body.expect("тело start");
-        assert_eq!(body, json!({"start": null}));
-
-        // volumes.create: размер — целое число в JSON.
-        let mut args = Map::new();
-        args.insert("size".to_owned(), Value::String("10".to_owned()));
-        let prepared = build_call("volumes-create", &args).unwrap();
-        let body = prepared.body.expect("тело volumes.create");
-        assert_eq!(body["volume"]["size"], json!(10));
-
-        // Размер не-числом — понятная ошибка.
-        let mut args = Map::new();
-        args.insert("size".to_owned(), Value::String("ten".to_owned()));
-        let error = build_call("volumes-create", &args).unwrap_err();
-        assert!(error.contains("integer"), "error: {error}");
-
-        // path-параметр со слэшем отклоняется.
-        let mut args = Map::new();
-        args.insert("server_id".to_owned(), Value::String("a/b".to_owned()));
-        args.insert("confirm".to_owned(), Value::Bool(true));
-        let error = build_call("servers-delete", &args).unwrap_err();
-        assert!(error.contains("path"), "error: {error}");
-    }
-
-    #[test]
-    fn build_call_sends_query_params() {
-        let mut args = Map::new();
-        args.insert("status".to_owned(), Value::String("ACTIVE".to_owned()));
-        args.insert("limit".to_owned(), Value::String("5".to_owned()));
-        let prepared = build_call("servers-list", &args).unwrap();
+        let volumes = ToolRegistry::new(&options(AccessLevel::Read, Some(&["volumes"]))).unwrap();
+        let reason = volumes.unavailable_reason("list_servers").unwrap();
+        assert!(reason.contains("toolset `servers`"), "{reason}");
         assert!(
-            prepared
-                .query
-                .iter()
-                .any(|(name, value)| name == "status" && value == "ACTIVE"),
-            "query: {:?}",
-            prepared.query
+            reason.contains("`api_request` (GET /compute/v2.1/servers/detail)"),
+            "{reason}"
         );
-        assert!(
-            prepared
-                .query
-                .iter()
-                .any(|(name, value)| name == "limit" && value == "5"),
-            "query: {:?}",
-            prepared.query
-        );
-        assert!(prepared.body.is_none(), "у list тела нет");
-    }
-
-    /// Полная цепочка вызова: вход Keystone, затем вызов службы с токеном; на 401 —
-    /// повторный вход и повтор.
-    #[tokio::test]
-    async fn run_operation_authenticates_and_calls_the_service() {
-        use wiremock::matchers::{header, method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        // Вход выполняется дважды: перед первым вызовом и после 401.
-        Mock::given(method("POST"))
-            .and(path("/v3/auth/tokens"))
-            .respond_with(ResponseTemplate::new(201).append_header("X-Subject-Token", "TOKEN1"))
-            .expect(2)
-            .mount(&server)
-            .await;
-        // Первый вызов без свежего токена получает 401, вход повторяется.
-        Mock::given(method("GET"))
-            .and(path("/v2.1/servers/detail"))
-            .respond_with(ResponseTemplate::new(401))
-            .up_to_n_times(1)
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/v2.1/servers/detail"))
-            .and(header("x-auth-token", "TOKEN1"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"servers": [{"id": "1"}]})),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let store: Arc<dyn CredentialStore> = Arc::new(InMemoryStore::new());
-        store
-            .save(
-                "default",
-                &OpenStackCredentials::new("hostvds-user", "pw", "", "", ""),
-            )
-            .unwrap();
-        let bases: std::collections::BTreeMap<Api, String> = [
-            Api::Identity,
-            Api::Compute,
-            Api::Volume,
-            Api::Network,
-            Api::Image,
-        ]
-        .into_iter()
-        .map(|api| (api, server.uri()))
-        .collect();
-        let client =
-            OpenStackClient::new(bases, Arc::clone(&store), "default".to_owned(), 1024 * 1024)
-                .unwrap();
-        let clients = ToolClients::new(Arc::new(client));
-
-        let value = run_operation(&clients, "servers-list", &Map::new())
-            .await
-            .unwrap();
-        assert_eq!(value["servers"].as_array().unwrap().len(), 1, "{value}");
-    }
-
-    #[tokio::test]
-    async fn confirm_refuses_without_running_client() {
-        let client = OpenStackClient::new(
-            [(Api::Compute, "https://example.org".to_owned())]
-                .into_iter()
-                .collect(),
-            Arc::new(InMemoryStore::new()),
-            "default".to_owned(),
-            1024 * 1024,
-        )
-        .unwrap();
-        let clients = ToolClients::new(Arc::new(client));
-        let mut args = Map::new();
-        args.insert("server_id".to_owned(), Value::String("1".to_owned()));
-        let error = run_operation(&clients, "servers-delete", &args)
-            .await
-            .unwrap_err();
-        assert!(error.contains("confirm"), "error: {error}");
     }
 }

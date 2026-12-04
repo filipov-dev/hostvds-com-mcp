@@ -275,10 +275,10 @@ main() {
   esac
 
   say ""
-  say "Next: create the profile with the cabinet credentials:"
+  say "Next: store the cloud credentials and register the server in an MCP client:"
+  say "  $BIN_NAME connect claude-code   # or: $BIN_NAME connect codex"
+  say "Change the access level and toolsets of the profile with:"
   say "  $BIN_NAME ui"
-  say "Then register the server in an MCP client, for example:"
-  say '  {"command": "hostvds-com-mcp", "args": ["serve", "--profile", "default"]}'
 }
 
 main "$@"

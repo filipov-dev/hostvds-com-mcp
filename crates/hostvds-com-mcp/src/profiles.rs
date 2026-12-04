@@ -1,9 +1,11 @@
 //! Профили: настройки в `~/.config/hostvds-com-mcp/profiles.toml`, учётные данные —
 //! в системном хранилище под именем профиля (`hostvds-com-api::credentials`).
 //!
-//! В файле профилей нет секретов: только уровень доступа, каталоги `allow_path`
-//! (из [`mcp_kit::ProfileAccess`]) и включённые наборы инструментов. Файл пишет
-//! только TUI (`hostvds-com-mcp ui`); `serve` его только читает.
+//! В файле профилей нет секретов: только настройки сервера ([`ProfileConfig`]): уровень
+//! доступа и каталоги `allow_path` ([`mcp_kit::ProfileAccess`]), наборы инструментов и
+//! параметры запуска. Формат файла версии 0.2 читается как есть; новые поля не
+//! записываются, пока не заданы. Настройки пишет только TUI (`hostvds-com-mcp ui`), `serve`
+//! их только читает.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use mcp_kit::ProfileAccess;
+use mcp_kit::settings::{Limits, ProfileConfig};
 use serde::{Deserialize, Serialize};
 
 /// Переменная окружения, которая переопределяет каталог конфигурации (нужна для тестов).
@@ -27,7 +30,7 @@ const MAX_PROFILE_LEN: usize = 64;
 
 /// Каталог конфигурации: переменная окружения или стандартный каталог настроек.
 pub fn config_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var(CONFIG_DIR_ENV) {
+    if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV).filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
     dirs::config_dir()
@@ -56,24 +59,61 @@ pub fn validate_profile_name(name: &str) -> Result<(), anyhow::Error> {
 }
 
 /// Настройки одного профиля. Секретов здесь нет.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     /// Права профиля: уровень доступа и каталоги `allow_path`. На macOS права
     /// сверх чтения действуют только после одобрения владельцем.
     pub access: ProfileAccess,
-    /// Включённые наборы инструментов; пусто — все.
+    /// Включённые наборы инструментов; пусто — все (с `dynamic_toolsets` — ни одного при
+    /// запуске).
     pub toolsets: Vec<String>,
+    /// Наборы инструментов включаются агентом по запросу.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_toolsets: bool,
+    /// Таймаут одного запроса к облаку, секунды.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+    /// Предел ответа, который получает агент, байт.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_response_bytes: Option<usize>,
+    /// Уровень или фильтр логов в stderr.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_level: Option<String>,
 }
 
 impl Profile {
-    /// Наборы для реестра: `None` — все наборы.
-    pub fn toolsets_for_registry(&self) -> Option<Vec<String>> {
-        if self.toolsets.is_empty() {
-            None
-        } else {
-            Some(self.toolsets.clone())
+    /// Настройки сервера. Пользовательских инструментов у сервера нет: `tools_file` пуст.
+    pub fn config(&self) -> ProfileConfig {
+        ProfileConfig {
+            access: self.access.clone(),
+            toolsets: self.toolsets.clone(),
+            dynamic_toolsets: self.dynamic_toolsets,
+            tools_file: Vec::new(),
+            limits: Limits {
+                timeout: self.timeout,
+                max_response_bytes: self.max_response_bytes,
+                log_level: self.log_level.clone(),
+            },
         }
+    }
+
+    /// Записывает настройки сервера.
+    pub fn set_config(&mut self, config: &ProfileConfig) {
+        self.access = config.access.clone();
+        self.toolsets = config.toolsets.clone();
+        self.dynamic_toolsets = config.dynamic_toolsets;
+        self.timeout = config.limits.timeout;
+        self.max_response_bytes = config.limits.max_response_bytes;
+        self.log_level = config.limits.log_level.clone();
+    }
+
+    /// Настройки для `call` и `ui`, где включать наборы по запросу некому: наборы —
+    /// [`ProfileConfig::console_toolsets`].
+    pub fn for_console(mut self) -> Self {
+        self.toolsets = self.config().console_toolsets();
+        self.dynamic_toolsets = false;
+        self
     }
 }
 
@@ -115,11 +155,6 @@ impl Profiles {
     /// чтение, все наборы). Файл при этом не меняется.
     pub fn settings(&self, profile: &str) -> Profile {
         self.profiles.get(profile).cloned().unwrap_or_default()
-    }
-
-    /// Имена профилей в порядке файла (по алфавиту).
-    pub fn names(&self) -> Vec<&str> {
-        self.profiles.keys().map(String::as_str).collect()
     }
 
     /// Создаёт или заменяет профиль в наборе. Файл пишет [`Profiles::save`].
@@ -169,7 +204,8 @@ mod tests {
         let settings = profiles.settings("default");
         assert!(settings.access.is_read_only());
         assert_eq!(settings.access.level, AccessLevel::Read);
-        assert!(settings.toolsets_for_registry().is_none());
+        assert!(settings.toolsets.is_empty());
+        assert_eq!(settings.config(), ProfileConfig::default());
     }
 
     #[test]
@@ -195,7 +231,14 @@ mod tests {
     fn mutations_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let mut profiles = Profiles::load_from_dir(dir.path()).unwrap();
-        assert!(profiles.names().is_empty());
+        assert!(
+            profiles
+                .profiles
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .is_empty()
+        );
 
         profiles
             .set_profile(
@@ -203,6 +246,7 @@ mod tests {
                 Profile {
                     access: ProfileAccess::new(AccessLevel::Write, Vec::new()),
                     toolsets: vec!["servers".into()],
+                    ..Profile::default()
                 },
             )
             .unwrap();
@@ -211,7 +255,14 @@ mod tests {
         profiles.save().unwrap();
 
         let reloaded = Profiles::load_from_dir(dir.path()).unwrap();
-        assert_eq!(reloaded.names(), ["aux", "work"]);
+        assert_eq!(
+            reloaded
+                .profiles
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["aux", "work"]
+        );
         let work = reloaded.settings("work");
         assert_eq!(work.access.level, AccessLevel::Write);
         assert_eq!(work.toolsets, ["servers".to_owned()]);
@@ -246,7 +297,59 @@ mod tests {
         );
         profiles.save().unwrap();
         let reloaded = Profiles::load_from_dir(dir.path()).unwrap();
-        assert_eq!(reloaded.names(), ["work"]);
+        assert_eq!(
+            reloaded
+                .profiles
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["work"]
+        );
+    }
+
+    /// Файл версии 0.2 читается как есть, а запись без новых настроек его не меняет.
+    #[test]
+    fn reads_profiles_of_version_0_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = "[profiles.work]\ntoolsets = [\"servers\", \"volumes\"]\n\n\
+                   [profiles.work.access]\nlevel = \"destructive\"\nallow_path = []\n";
+        fs::write(dir.path().join(PROFILES_FILE), old).unwrap();
+        let profiles = Profiles::load_from_dir(dir.path()).unwrap();
+        let work = profiles.settings("work");
+        assert_eq!(work.access.level, AccessLevel::Destructive);
+        assert_eq!(work.toolsets, ["servers", "volumes"]);
+        assert!(!work.dynamic_toolsets);
+        profiles.save().unwrap();
+        let text = fs::read_to_string(dir.path().join(PROFILES_FILE)).unwrap();
+        for absent in [
+            "dynamic_toolsets",
+            "timeout",
+            "max_response_bytes",
+            "log_level",
+        ] {
+            assert!(!text.contains(absent), "{text}");
+        }
+    }
+
+    #[test]
+    fn config_round_trip_and_console_toolsets() {
+        let config = ProfileConfig {
+            access: ProfileAccess::new(AccessLevel::Write, vec![PathBuf::from("/tmp")]),
+            toolsets: vec!["volumes".into()],
+            dynamic_toolsets: true,
+            tools_file: Vec::new(),
+            limits: Limits {
+                timeout: Some(30),
+                max_response_bytes: Some(1024),
+                log_level: Some("debug".into()),
+            },
+        };
+        let mut profile = Profile::default();
+        profile.set_config(&config);
+        assert_eq!(profile.config(), config);
+        let console = profile.for_console();
+        assert_eq!(console.toolsets, ["all"]);
+        assert!(!console.dynamic_toolsets);
     }
 
     #[test]

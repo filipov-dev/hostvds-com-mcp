@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hostvds_com_api::client::{DEFAULT_MAX_RESPONSE_BYTES, OpenStackClient};
 use hostvds_com_api::credentials::{CredentialStore, KeyringStore};
-use hostvds_com_api::spec::{Api, load_catalog};
+use hostvds_com_api::spec::{Api, base_url};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -17,10 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let profile = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "default".to_owned());
-    let bases = std::collections::BTreeMap::from([(
-        Api::Identity,
-        load_catalog().base_of(Api::Identity).to_owned(),
-    )]);
+    let bases =
+        std::collections::BTreeMap::from([(Api::Identity, base_url(Api::Identity).to_owned())]);
     let client = runtime.block_on(async {
         OpenStackClient::new(
             bases,

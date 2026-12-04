@@ -8,16 +8,25 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rmcp = { version = "3.8.0", default-features = false, features = ["server"] }
+# Фильтр ответа `jq` (jaq).
+jaq-core = "3.1.2"
+jaq-json = { version = "2.0.3", features = ["serde"] }
+jaq-std = "3.0.4"
+# Кодирование сегментов пути и разбор маркера следующей страницы.
+percent-encoding = "2.3.2"
+# Вырезание значений, похожих на секреты, из текстов.
+regex = "1.13.1"
+rmcp = { version = "3.12.1", default-features = false, features = ["server"] }
 serde.workspace = true
 serde_json.workspace = true
-# Реестр инструментов и инструкции агенту.
-tokio = { version = "1.54.1", features = ["sync", "macros", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["process", "io-util", "time", "sync", "macros"] }
 tracing.workspace = true
-hostvds-com-api = { version = "0.2.0", path = "../hostvds-com-api" }
+hostvds-com-api = { version = "0.3.0", path = "../hostvds-com-api" }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["client", "server"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "io-util"] }
 wiremock = "0.6.5"
 
 [lints]

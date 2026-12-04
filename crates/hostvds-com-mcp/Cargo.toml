@@ -12,25 +12,27 @@ anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 # Стандартный каталог конфигурации для profiles.toml.
 dirs = "7.0.0"
-mcp-kit = { git = "https://git.sourcecraft.dev/filipov-dev/mcp-kit.git", tag = "v0.2.1" }
-# Скрытый ввод пароля в TUI.
+mcp-kit = { git = "https://git.sourcecraft.dev/filipov-dev/mcp-kit.git", tag = "v0.3.2" }
+# Скрытый ввод пароля в `auth login` и `connect`.
 rpassword = "7.5.4"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "io-std"] }
 toml = "1.2.0"
+# Правка config.toml Codex с сохранением комментариев и чужих записей.
+toml_edit = "0.25.18"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
-hostvds-com-api = { version = "0.2.0", path = "../hostvds-com-api" }
-hostvds-com-mcp-core = { version = "0.2.0", path = "../hostvds-com-mcp-core" }
+hostvds-com-api = { version = "0.3.0", path = "../hostvds-com-api" }
+hostvds-com-mcp-core = { version = "0.3.0", path = "../hostvds-com-mcp-core" }
 
 [dependencies.rmcp]
-version = "3.8.0"
+version = "3.12.1"
 default-features = false
 features = ["server", "transport-io"]
 
 [dev-dependencies]
-rmcp = { version = "3.8.0", default-features = false, features = ["client", "server"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["client", "server"] }
 tempfile = "3.27.0"
 wiremock = "0.6.5"
 

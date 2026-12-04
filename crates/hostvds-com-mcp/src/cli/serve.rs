@@ -1,97 +1,91 @@
-//! `hostvds-com-mcp serve` — MCP-сервер по stdio.
+//! `hostvds-com-mcp serve` — MCP-сервер через stdio.
 //!
-//! Модель прав соседних серверов: у `serve` нет флагов доступа вовсе. Права берутся
-//! из профиля (`profiles.toml`) и урезаются до одобренных на macOS (mcp-kit); флагов,
-//! расширяющих или сужающих доступ, нет — уровень меняется только в `hostvds-com-mcp ui`.
+//! stdout занят протоколом MCP, всё остальное (логи, ошибки запуска) — только в stderr.
+//! Всё берётся из профиля: учётные данные облака — из системного хранилища, настройки
+//! сервера — из `profiles.toml` (их меняет только `hostvds-com-mcp ui`). Флагов, кроме
+//! `--profile`, нет: прежние флаги разбирает [`mcp_kit::removed`]. На macOS права сверх
+//! чтения ещё и должны быть одобрены владельцем ([`mcp_kit::approval`]).
 //!
-//! Учётные данные при старте не проверяются: вход происходит при первом вызове
-//! инструмента. Вызов без учётных данных возвращает `isError` с подсказкой про
-//! `hostvds-com-mcp ui`. Клиент один — облако OpenStack; адреса служб берутся
-//! из снимка спецификации.
+//! Учётные данные при запуске не проверяются: вход происходит при первом вызове
+//! инструмента, а вызов без учётных данных возвращает ошибку с подсказкой
+//! `hostvds-com-mcp auth login`.
+//!
+//! Настройки проверяет [`local_options`]: она же проверяет их в `ui` перед сохранением и в
+//! `auth status`. Фильтры `jq` выполняются в дочернем процессе этого бинарника
+//! ([`crate::cli::jq_worker`]).
 
-use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow, bail};
 use clap::Args;
-use hostvds_com_api::client::{DEFAULT_MAX_RESPONSE_BYTES, OpenStackClient, token_cache_path};
+use hostvds_com_api::OpenStackClient;
+use hostvds_com_api::client::token_cache_path;
 use hostvds_com_api::credentials::{CredentialStore, KeyringStore};
 use hostvds_com_api::spec::AccessLevel;
-use hostvds_com_mcp_core::instructions::SERVER_INSTRUCTIONS;
-use hostvds_com_mcp_core::registry::{ToolClients, build_tools, run_operation};
-use mcp_kit::approval::{self, ApprovalState};
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-};
-use rmcp::service::RequestContext;
+use hostvds_com_mcp_core::{FilePolicy, HostvdsServer, ServerOptions, normalize_toolsets};
+use mcp_kit::approval::{self, ApprovalStore};
+use mcp_kit::settings::ProfileConfig;
+use rmcp::ServiceExt;
 use rmcp::transport::stdio;
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
-use serde_json::Value;
+use tracing_subscriber::EnvFilter;
 
-use crate::profiles;
+use crate::cli::jq_worker;
+use crate::clients::EXE_STEM;
+use crate::profiles::{DEFAULT_PROFILE, Profile, Profiles, validate_profile_name};
 
-/// Имя бинарника: из него mcp-kit строит сервис хранилища одобрений (`*.access`).
-pub(crate) const BIN_NAME: &str = "hostvds-com-mcp";
+/// Уровень логов в stderr, если его не задают ни настройки, ни `RUST_LOG`.
+pub const DEFAULT_LOG_LEVEL: &str = "warn";
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
+#[command(after_help = "\
+The server takes everything from the profile: the cloud credentials from the system keychain \
+(`hostvds-com-mcp auth login` stores them) and the settings from profiles.toml. The settings \
+(access, directories for local files, toolsets, timeout, response limit, logs) are changed \
+only in `hostvds-com-mcp ui` and take effect after the MCP client restarts; \
+`hostvds-com-mcp auth status` shows them. On macOS, access above read-only takes effect only \
+after the owner approved it in `ui` (Touch ID or the macOS password); without the approval the \
+server runs read-only and says so in stderr.
+
+Local files: file arguments of tools (`public_key_file` and `private_key_save_to` of \
+`create_keypair`, `save_to` of `api_request`) must be inside the server's working directory \
+(unless it is the filesystem root or the home directory), the system temp directory, or a \
+directory of the profile. Paths are checked after resolving `..` and symbolic links, and \
+existing files are never overwritten.
+
+Logs go to stderr (stdout carries the MCP protocol). The level comes from the settings, \
+otherwise from RUST_LOG, otherwise `warn`.")]
 pub struct ServeArgs {
-    /// Profile with the credentials and access [default: default].
-    #[arg(long, default_value = profiles::DEFAULT_PROFILE)]
+    /// Profile with the credentials and the settings of the server.
+    #[arg(long, default_value = DEFAULT_PROFILE)]
     pub profile: String,
 }
 
 pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
-    profiles::validate_profile_name(&args.profile)?;
-    let stored = profiles::Profiles::load()?;
-    let settings = stored.settings(&args.profile);
-
-    // Права профиля, урезанные до одобренных (macOS). Запроса флагов нет: сервер
-    // работает ровно с правами профиля.
-    let approvals = approval::platform_store(BIN_NAME);
-    let resolved = approval::resolve_with(
+    let profile = args.profile.as_str();
+    validate_profile_name(profile)?;
+    let settings = Profiles::load()?.settings(profile);
+    init_logging(settings.log_level.as_deref())?;
+    let approvals = approval::platform_store(EXE_STEM);
+    let setup = Setup::load(
+        profile,
+        &settings,
+        Arc::new(KeyringStore),
         approvals.as_deref(),
-        &args.profile,
-        &settings.access,
-        &mcp_kit::AccessRequest::default(),
-    )
-    .map_err(|err| {
-        anyhow::anyhow!(
-            "{err}. The access of profile `{}` is changed with `hostvds-com-mcp ui`",
-            args.profile
-        )
-    })?;
-    if !resolved.verified.is_effective()
-        && !matches!(resolved.verified.state, ApprovalState::ReadOnly)
-    {
-        eprintln!(
-            "hostvds-com-mcp: the access of profile `{}` is not fully approved on this Mac: \
-             running with the approved subset only; approve it in `hostvds-com-mcp ui`",
-            args.profile
-        );
-    }
-    let level = api_level(resolved.access.level);
-    let toolsets = settings.toolsets_for_registry();
-
-    let mut client = OpenStackClient::from_catalog(
-        Arc::new(KeyringStore) as Arc<dyn CredentialStore>,
-        args.profile.clone(),
-        DEFAULT_MAX_RESPONSE_BYTES,
-    )
-    .context("cloud client")?;
-    // Дисковый кэш токена: файл 0600 в каталоге кэша, сброс при 401 и по сроку.
-    if let Some(cache) = token_cache_path(&args.profile) {
-        client = client.with_token_cache(cache);
+    )?;
+    if let Some(warning) = &setup.warning {
+        eprintln!("{EXE_STEM}: {warning}");
     }
     tracing::info!(
-        profile = %args.profile,
-        access = ?level,
-        toolsets = ?toolsets,
-        "starting the MCP server"
+        profile,
+        access = ?setup.options.max_access,
+        toolsets = ?setup.options.toolsets,
+        dynamic_toolsets = setup.options.dynamic_toolsets,
+        roots = %setup.files.describe_roots(),
+        "запуск MCP-сервера hostvds.com"
     );
-
-    let server = HostvdsServer::new(ToolClients::new(Arc::new(client)), level, toolsets);
-    let running = server
+    let running = setup
+        .server()?
         .serve(stdio())
         .await
         .context("MCP initialization over stdio failed")?;
@@ -99,7 +93,31 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Уровень ядра из уровня mcp-kit (в снимке есть ещё `internal`, в профиле — нет).
+/// Фильтр логов: из настроек, иначе `RUST_LOG`, иначе [`DEFAULT_LOG_LEVEL`].
+fn log_filter(level: Option<&str>) -> anyhow::Result<EnvFilter> {
+    match level {
+        Some(level) => {
+            EnvFilter::try_new(level).map_err(|err| anyhow!("invalid `log_level` `{level}`: {err}"))
+        }
+        None => {
+            Ok(EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_LEVEL)))
+        }
+    }
+}
+
+/// Логи — только в stderr: stdout занят протоколом MCP.
+pub fn init_logging(level: Option<&str>) -> anyhow::Result<()> {
+    // Повторная инициализация (тесты) не ошибка: остаётся первый подписчик.
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(log_filter(level)?)
+        .try_init();
+    Ok(())
+}
+
+/// Уровень доступа ядра по уровню из mcp-kit.
 pub fn api_level(level: mcp_kit::AccessLevel) -> AccessLevel {
     match level {
         mcp_kit::AccessLevel::Read => AccessLevel::Read,
@@ -108,206 +126,167 @@ pub fn api_level(level: mcp_kit::AccessLevel) -> AccessLevel {
     }
 }
 
-/// MCP-сервер: инструменты из снимка с учётом прав, вызовы через клиент облака.
-pub struct HostvdsServer {
-    clients: Arc<ToolClients>,
-    /// Зарегистрированные инструменты: уровень и наборы применены при сборке.
-    tools: Vec<Tool>,
-    tool_names: HashSet<String>,
-    /// Текст инструкций агенту из ядра.
-    instructions: &'static str,
+/// Настройки ядра и политика файлов. Ошибка — с такими настройками сервер не запустится.
+/// Сеть, учётные данные и одобрение не нужны.
+pub fn local_options(config: &ProfileConfig) -> anyhow::Result<(ServerOptions, FilePolicy)> {
+    config.validate().map_err(|err| anyhow!(err))?;
+    if !config.tools_file.is_empty() {
+        bail!(
+            "custom tools files are not supported by {EXE_STEM}: remove them from the profile \
+             (`api_request` calls any cloud operation within the access level)"
+        );
+    }
+    log_filter(config.limits.log_level.as_deref())?;
+    let toolsets = normalize_toolsets(&config.toolsets).map_err(|err| anyhow!(err))?;
+    let options = ServerOptions {
+        max_access: api_level(config.access.level),
+        toolsets: (!toolsets.is_empty()).then_some(toolsets),
+        dynamic_toolsets: config.dynamic_toolsets,
+        jq: jq_worker::current_runner(),
+        profile: None,
+    };
+    let access = config.access.canonicalized()?;
+    let files = FilePolicy::with_defaults(&access.allow_path).map_err(|err| anyhow!(err))?;
+    Ok((options, files))
 }
 
-impl HostvdsServer {
-    pub fn new(clients: ToolClients, level: AccessLevel, toolsets: Option<Vec<String>>) -> Self {
-        let tools = build_tools(level, toolsets.as_deref());
-        let tool_names = tools.iter().map(|tool| tool.name.to_string()).collect();
-        Self {
-            clients: Arc::new(clients),
-            tools,
-            tool_names,
-            instructions: SERVER_INSTRUCTIONS,
+/// Всё, что нужно для запуска сервера профиля: настройки ядра, политика файлов и клиент
+/// облака.
+pub struct Setup {
+    pub options: ServerOptions,
+    pub files: FilePolicy,
+    pub client: OpenStackClient,
+    /// Предупреждение для stderr: права профиля урезаны до одобренных (macOS).
+    pub warning: Option<String>,
+}
+
+impl Setup {
+    /// Собирает сервер профиля `profile` с настройками `settings` (учётные данные — из
+    /// `store`, одобренные права — из `approvals`). `call` и `ui` передают сюда
+    /// [`Profile::for_console`].
+    pub fn load(
+        profile: &str,
+        settings: &Profile,
+        store: Arc<dyn CredentialStore>,
+        approvals: Option<&dyn ApprovalStore>,
+    ) -> anyhow::Result<Self> {
+        let mut config = settings.config();
+        let invalid = || format!("invalid settings of profile `{profile}`");
+        let verified =
+            approval::verify(approvals, profile, &config.access).with_context(invalid)?;
+        let warning = verified.warning(EXE_STEM, profile);
+        config.access = verified.effective;
+        let (mut options, files) = local_options(&config).with_context(invalid)?;
+        options.profile = Some(profile.to_owned());
+
+        let mut client = OpenStackClient::from_catalog(
+            store,
+            profile.to_owned(),
+            config.limits.response_bytes(),
+        )
+        .context("cannot create the cloud client")?
+        .with_timeout(Duration::from_secs(config.limits.timeout_secs()))
+        .context("cannot create the cloud client")?;
+        // Дисковый кэш токена: файл 0600 в каталоге кэша, сброс при 401 и по сроку.
+        if let Some(cache) = token_cache_path(profile) {
+            client = client.with_token_cache(cache);
         }
-    }
-}
-
-impl ServerHandler for HostvdsServer {
-    fn get_info(&self) -> ServerConfig {
-        let capabilities = ServerCapabilities::builder().enable_tools().build();
-        ServerConfig::new(capabilities)
-            .with_server_info(
-                Implementation::new(BIN_NAME, env!("CARGO_PKG_VERSION")).with_title("hostvds.com"),
-            )
-            .with_instructions(self.instructions)
+        Ok(Self {
+            options,
+            files,
+            client,
+            warning,
+        })
     }
 
-    async fn list_tools(
-        &self,
-        _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools.clone()))
+    pub fn server(self) -> anyhow::Result<HostvdsServer> {
+        HostvdsServer::new(Arc::new(self.client), self.options, self.files)
+            .map_err(|err| anyhow!(err))
     }
-
-    async fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResponse, ErrorData> {
-        if !self.tool_names.contains(request.name.as_ref()) {
-            return Err(ErrorData::invalid_params(
-                format!(
-                    "unknown tool `{}`: it is not registered on this server",
-                    request.name
-                ),
-                None,
-            ));
-        }
-        let args = request.arguments.unwrap_or_default();
-        let result = match run_operation(&self.clients, &request.name, &args).await {
-            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value_to_text(&value))]),
-            Err(message) => {
-                // Нет учётных данных — отдельная подсказка про TUI.
-                if message.contains("no credentials are stored") {
-                    CallToolResult::error(vec![ContentBlock::text(format!(
-                        "{message}: run `hostvds-com-mcp ui` to enter the cloud login, \
-                         password and project"
-                    ))])
-                } else {
-                    CallToolResult::error(vec![ContentBlock::text(message)])
-                }
-            }
-        };
-        Ok(result.into())
-    }
-
-    fn get_tool(&self, _name: &str) -> Option<Tool> {
-        // Аргументы проверяет `run_operation` с понятными агенту сообщениями;
-        // проверку схемы на стороне rmcp не включаем.
-        None
-    }
-}
-
-/// JSON ответа одной строкой: агенту уходит компактный текст.
-fn value_to_text(value: &Value) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| value.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use hostvds_com_api::credentials::InMemoryStore;
-    use hostvds_com_api::spec::Api;
-    use mcp_kit::AccessLevel as KitAccessLevel;
+    use mcp_kit::ProfileAccess;
+    use mcp_kit::approval::testing::MemoryStore as MemoryApprovals;
+    use mcp_kit::settings::Limits;
 
-    fn server_with(level: AccessLevel) -> HostvdsServer {
-        let client = OpenStackClient::new(
-            [(Api::Compute, "https://example.org".to_owned())]
-                .into_iter()
-                .collect(),
-            Arc::new(InMemoryStore::new())
-                as Arc<dyn hostvds_com_api::credentials::CredentialStore>,
-            "default".to_owned(),
-            DEFAULT_MAX_RESPONSE_BYTES,
+    use super::*;
+
+    fn profile(level: mcp_kit::AccessLevel) -> Profile {
+        Profile {
+            access: ProfileAccess::new(level, Vec::new()),
+            ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn unapproved_access_runs_read_only() {
+        let approvals = MemoryApprovals::default();
+        let setup = Setup::load(
+            "work",
+            &profile(mcp_kit::AccessLevel::Destructive),
+            Arc::new(InMemoryStore::new()),
+            Some(&approvals),
         )
         .unwrap();
-        HostvdsServer::new(ToolClients::new(Arc::new(client)), level, None)
-    }
+        assert_eq!(setup.options.max_access, AccessLevel::Read);
+        let warning = setup.warning.unwrap();
+        assert!(warning.contains("hostvds-com-mcp ui"), "{warning}");
 
-    #[tokio::test]
-    async fn handshake_lists_read_tools() {
-        let server = server_with(AccessLevel::Read);
-        let (server_io, client_io) = tokio::io::duplex(256 * 1024);
-        let handle = tokio::spawn(async move {
-            let running = server.serve(server_io).await.unwrap();
-            let _ = running.waiting().await;
-        });
-        let client = ().serve(client_io).await.unwrap();
-        let tools = client.list_all_tools().await.unwrap();
-        let names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
-        assert!(
-            names.contains(&"servers-list".to_owned()),
-            "tools: {names:?}"
-        );
-        assert!(
-            names.contains(&"volumes-list".to_owned()),
-            "tools: {names:?}"
-        );
-        assert!(
-            names.contains(&"images-list".to_owned()),
-            "tools: {names:?}"
-        );
-        assert!(
-            !names.contains(&"servers-create".to_owned()),
-            "tools: {names:?}"
-        );
-        drop(client);
-        handle.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn call_without_credentials_suggests_ui() {
-        let server = server_with(AccessLevel::Read);
-        let (server_io, client_io) = tokio::io::duplex(256 * 1024);
-        let handle = tokio::spawn(async move {
-            let running = server.serve(server_io).await.unwrap();
-            let _ = running.waiting().await;
-        });
-        let client = ().serve(client_io).await.unwrap();
-        let result = client
-            .call_tool(CallToolRequestParams::new("servers-list"))
-            .await
-            .unwrap();
-        assert_eq!(result.is_error, Some(true), "{result:?}");
-        let text = result.content[0].as_text().unwrap().text.clone();
-        assert!(text.contains("hostvds-com-mcp ui"), "text: {text}");
-        drop(client);
-        handle.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn destructive_requires_confirm_at_level() {
-        let server = server_with(api_level(KitAccessLevel::Destructive));
-        let (server_io, client_io) = tokio::io::duplex(256 * 1024);
-        let handle = tokio::spawn(async move {
-            let running = server.serve(server_io).await.unwrap();
-            let _ = running.waiting().await;
-        });
-        let client = ().serve(client_io).await.unwrap();
-        let result = client
-            .call_tool(
-                CallToolRequestParams::new("servers-delete").with_arguments(
-                    serde_json::json!({ "server_id": "1" })
-                        .as_object()
-                        .cloned()
-                        .unwrap(),
-                ),
+        approvals
+            .save(
+                "work",
+                &ProfileAccess::new(mcp_kit::AccessLevel::Write, Vec::new()),
             )
-            .await
             .unwrap();
-        assert_eq!(result.is_error, Some(true), "{result:?}");
-        let text = result.content[0].as_text().unwrap().text.clone();
-        assert!(text.contains("confirm"), "text: {text}");
-        assert!(text.contains("nothing was executed"), "text: {text}");
-        drop(client);
-        handle.await.unwrap();
+        let setup = Setup::load(
+            "work",
+            &profile(mcp_kit::AccessLevel::Destructive),
+            Arc::new(InMemoryStore::new()),
+            Some(&approvals),
+        )
+        .unwrap();
+        assert_eq!(setup.options.max_access, AccessLevel::Write);
+        assert_eq!(setup.options.profile.as_deref(), Some("work"));
+
+        // Без хранилища одобрений (Linux, Windows) права профиля действуют как записаны.
+        let setup = Setup::load(
+            "work",
+            &profile(mcp_kit::AccessLevel::Destructive),
+            Arc::new(InMemoryStore::new()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(setup.options.max_access, AccessLevel::Destructive);
+        assert!(setup.warning.is_none());
     }
 
-    #[tokio::test]
-    async fn unknown_tool_is_protocol_error() {
-        let server = server_with(AccessLevel::Read);
-        let (server_io, client_io) = tokio::io::duplex(256 * 1024);
-        let handle = tokio::spawn(async move {
-            let running = server.serve(server_io).await.unwrap();
-            let _ = running.waiting().await;
-        });
-        let client = ().serve(client_io).await.unwrap();
-        let error = client
-            .call_tool(CallToolRequestParams::new("no-such"))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("unknown tool"), "error: {error}");
-        drop(client);
-        handle.await.unwrap();
+    #[test]
+    fn checks_settings_like_serve() {
+        let ok = ProfileConfig::default();
+        let (options, _) = local_options(&ok).unwrap();
+        assert_eq!(options.max_access, AccessLevel::Read);
+        assert!(options.toolsets.is_none());
+
+        let mut bad = ProfileConfig {
+            toolsets: vec!["nope".into()],
+            ..ProfileConfig::default()
+        };
+        let err = local_options(&bad).unwrap_err().to_string();
+        assert!(err.contains("unknown toolset `nope`"), "{err}");
+        bad.toolsets.clear();
+        bad.tools_file = vec![std::env::temp_dir().join("tools.toml")];
+        let err = local_options(&bad).unwrap_err().to_string();
+        assert!(err.contains("not supported"), "{err}");
+        let bad = ProfileConfig {
+            limits: Limits {
+                log_level: Some("[".into()),
+                ..Limits::default()
+            },
+            ..ProfileConfig::default()
+        };
+        assert!(local_options(&bad).is_err());
     }
 }

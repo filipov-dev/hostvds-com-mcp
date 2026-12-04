@@ -59,7 +59,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "description": "One server card: full details including addresses, security groups and attached volumes."
@@ -81,20 +81,20 @@
           "name": "image_id",
           "location": "body",
           "required": true,
-          "description": "Image id from images-list"
+          "description": "Image id from list_images"
         },
         {
           "name": "flavor_id",
           "location": "body",
           "required": true,
-          "description": "Flavor id from flavors-list"
+          "description": "Flavor id from list_flavors"
         },
         {
           "name": "key_name",
           "location": "body",
           "required": false,
           "type": "string",
-          "description": "SSH keypair name from keypairs-list"
+          "description": "SSH keypair name from list_keypairs"
         },
         {
           "name": "availability_zone",
@@ -125,7 +125,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "description": "Delete a server: the instance and its local data are removed irreversibly."
@@ -140,7 +140,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "body_template": {
@@ -158,7 +158,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "body_template": {
@@ -176,7 +176,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         },
         {
           "name": "type",
@@ -203,13 +203,13 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         },
         {
           "name": "image_id",
           "location": "body",
           "required": true,
-          "description": "New image id from images-list"
+          "description": "New image id from list_images"
         },
         {
           "name": "name",
@@ -245,13 +245,13 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         },
         {
           "name": "flavor_id",
           "location": "body",
           "required": true,
-          "description": "Target flavor id from flavors-list"
+          "description": "Target flavor id from list_flavors"
         }
       ],
       "body_template": {
@@ -271,7 +271,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "body_template": {
@@ -289,7 +289,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "body_template": {
@@ -307,7 +307,7 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
       "body_template": {
@@ -329,10 +329,13 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
-      "description": "Move a server to rescue mode: reboot it into a rescue environment for repair."
+      "description": "Move a server to rescue mode: reboot it into a rescue environment for repair.",
+      "body_template": {
+        "rescue": {}
+      }
     },
     {
       "api": "compute",
@@ -344,10 +347,13 @@
           "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         }
       ],
-      "description": "Move a server out of rescue mode: reboot it back to its normal boot source."
+      "description": "Move a server out of rescue mode: reboot it back to its normal boot source.",
+      "body_template": {
+        "unrescue": null
+      }
     },
     {
       "api": "compute",
@@ -417,7 +423,7 @@
           "name": "keypair_name",
           "location": "path",
           "required": true,
-          "description": "Keypair name from keypairs-list"
+          "description": "Keypair name from list_keypairs"
         }
       ],
       "description": "Delete an SSH keypair from the project; servers keep running with their keys."
@@ -465,7 +471,7 @@
           "name": "volume_id",
           "location": "path",
           "required": true,
-          "description": "Volume id from volumes-list"
+          "description": "Volume id from list_volumes"
         }
       ],
       "description": "One volume card: full details including attachments."
@@ -525,70 +531,66 @@
           "name": "volume_id",
           "location": "path",
           "required": true,
-          "description": "Volume id from volumes-list"
+          "description": "Volume id from list_volumes"
         }
       ],
       "description": "Delete a volume; the data on it is removed irreversibly."
     },
     {
-      "api": "volume",
+      "api": "compute",
       "name": "volumes.attach",
       "method": "POST",
-      "path": "/v3/volumes/{volume_id}/action",
+      "path": "/v2.1/servers/{server_id}/os-volume_attachments",
       "params": [
         {
-          "name": "volume_id",
+          "name": "server_id",
           "location": "path",
           "required": true,
-          "description": "Volume id from volumes-list"
+          "description": "Server id from list_servers to attach the volume to"
         },
         {
-          "name": "instance_uuid",
+          "name": "volume_id",
           "location": "body",
           "required": true,
-          "description": "Server uuid from servers-list to attach to"
+          "type": "string",
+          "description": "Volume id from list_volumes; the volume must be available"
         },
         {
-          "name": "mountpoint",
+          "name": "device",
           "location": "body",
           "required": false,
           "type": "string",
-          "description": "Device inside the server, for example /dev/vdb; chosen automatically when omitted"
+          "description": "Device inside the server, for example /dev/vdb; chosen automatically when omitted (the hypervisor may ignore it)"
         }
       ],
       "body_template": {
-        "os-attach": {
-          "instance_uuid": "instance_uuid",
-          "mountpoint": "mountpoint"
+        "volumeAttachment": {
+          "volumeId": "volume_id",
+          "device": "device"
         }
       },
-      "description": "Attach a volume to a server."
+      "description": "Attach a volume to a server through Nova (compute os-volume_attachments): Nova connects the volume to the instance and Cinder marks it in-use."
     },
     {
-      "api": "volume",
+      "api": "compute",
       "name": "volumes.detach",
-      "method": "POST",
-      "path": "/v3/volumes/{volume_id}/action",
+      "method": "DELETE",
+      "path": "/v2.1/servers/{server_id}/os-volume_attachments/{volume_id}",
       "params": [
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id the volume is attached to (the attachments of list_volumes / get_volume show it)"
+        },
         {
           "name": "volume_id",
           "location": "path",
           "required": true,
-          "description": "Volume id from volumes-list"
-        },
-        {
-          "name": "attachment_id",
-          "location": "body",
-          "required": false,
-          "description": "Attachment id from the volume card; the empty detach is used for legacy attachments"
+          "description": "Volume id from list_volumes"
         }
       ],
-      "body_template": {
-        "os-detach": {
-          "attachment_id": "attachment_id"
-        }
-      },
-      "description": "Detach a volume from its server."
+      "description": "Detach a volume from a server through Nova (compute os-volume_attachments); the volume becomes available again."
     },
     {
       "api": "volume",
@@ -627,7 +629,7 @@
           "name": "snapshot_id",
           "location": "path",
           "required": true,
-          "description": "Snapshot id from snapshots-list"
+          "description": "Snapshot id from list_snapshots"
         }
       ],
       "description": "One snapshot card."
@@ -642,7 +644,7 @@
           "name": "volume_id",
           "location": "body",
           "required": true,
-          "description": "Volume id from volumes-list"
+          "description": "Volume id from list_volumes"
         },
         {
           "name": "name",
@@ -686,7 +688,7 @@
           "name": "snapshot_id",
           "location": "path",
           "required": true,
-          "description": "Snapshot id from snapshots-list"
+          "description": "Snapshot id from list_snapshots"
         }
       ],
       "description": "Delete a snapshot; the saved state is removed irreversibly."
@@ -734,7 +736,7 @@
           "name": "image_id",
           "location": "path",
           "required": true,
-          "description": "Image id from images-list"
+          "description": "Image id from list_images"
         }
       ],
       "description": "One image card: full details including OS distribution tags."
@@ -805,7 +807,7 @@
           "name": "network_id",
           "location": "path",
           "required": true,
-          "description": "Network id from networks-list"
+          "description": "Network id from list_networks"
         }
       ],
       "description": "Delete a private network; its subnets and ports must not exist."
@@ -847,7 +849,7 @@
           "name": "network_id",
           "location": "body",
           "required": true,
-          "description": "Network id from networks-list"
+          "description": "Network id from list_networks"
         },
         {
           "name": "cidr",
@@ -892,7 +894,7 @@
           "name": "subnet_id",
           "location": "path",
           "required": true,
-          "description": "Subnet id from subnets-list"
+          "description": "Subnet id from list_subnets"
         }
       ],
       "description": "Delete a subnet; its ports must not exist."
@@ -968,7 +970,7 @@
           "name": "external_network_id",
           "location": "body",
           "required": true,
-          "description": "External network id from networks-list (the network with the external flag) for the gateway"
+          "description": "External network id from list_networks (the network with the external flag) for the gateway"
         }
       ],
       "body_template": {
@@ -991,7 +993,7 @@
           "name": "router_id",
           "location": "path",
           "required": true,
-          "description": "Router id from routers-list"
+          "description": "Router id from list_routers"
         }
       ],
       "description": "Delete a router; detach its interfaces first."
@@ -999,20 +1001,20 @@
     {
       "api": "network",
       "name": "routers.add-interface",
-      "method": "POST",
+      "method": "PUT",
       "path": "/v2.0/routers/{router_id}/add_router_interface",
       "params": [
         {
           "name": "router_id",
           "location": "path",
           "required": true,
-          "description": "Router id from routers-list"
+          "description": "Router id from list_routers"
         },
         {
           "name": "subnet_id",
           "location": "body",
           "required": true,
-          "description": "Subnet id from subnets-list to attach to the router"
+          "description": "Subnet id from list_subnets to attach to the router"
         }
       ],
       "body_template": {
@@ -1023,20 +1025,20 @@
     {
       "api": "network",
       "name": "routers.remove-interface",
-      "method": "DELETE",
+      "method": "PUT",
       "path": "/v2.0/routers/{router_id}/remove_router_interface",
       "params": [
         {
           "name": "router_id",
           "location": "path",
           "required": true,
-          "description": "Router id from routers-list"
+          "description": "Router id from list_routers"
         },
         {
           "name": "subnet_id",
           "location": "body",
           "required": true,
-          "description": "Subnet id from subnets-list to detach from the router"
+          "description": "Subnet id from list_subnets to detach from the router"
         }
       ],
       "body_template": {
@@ -1093,7 +1095,7 @@
           "name": "floating_network_id",
           "location": "body",
           "required": true,
-          "description": "External network id from networks-list to allocate from"
+          "description": "External network id from list_networks to allocate from"
         },
         {
           "name": "port_id",
@@ -1128,7 +1130,7 @@
           "name": "floatingip_id",
           "location": "path",
           "required": true,
-          "description": "Floating IP id from floatingips-list"
+          "description": "Floating IP id from list_floating_ips"
         }
       ],
       "description": "Release a floating IP; the address may be given to another project."
@@ -1143,7 +1145,7 @@
           "name": "floatingip_id",
           "location": "path",
           "required": true,
-          "description": "Floating IP id from floatingips-list"
+          "description": "Floating IP id from list_floating_ips"
         },
         {
           "name": "port_id",
@@ -1172,7 +1174,20 @@
       "name": "security-groups.list",
       "method": "GET",
       "path": "/v2.0/security-groups",
-      "params": [],
+      "params": [
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
+        }
+      ],
       "description": "List security groups: id, name, description, rules."
     },
     {
@@ -1202,7 +1217,7 @@
           "description": "description"
         }
       },
-      "description": "Create a security group; add rules with security-rules-create."
+      "description": "Create a security group; add rules with create_security_group_rule."
     },
     {
       "api": "network",
@@ -1214,7 +1229,7 @@
           "name": "security_group_id",
           "location": "path",
           "required": true,
-          "description": "Security group id from security-groups-list"
+          "description": "Security group id from list_security_groups"
         }
       ],
       "description": "Delete a security group; servers must not reference it."
@@ -1236,6 +1251,18 @@
           "location": "query",
           "required": false,
           "description": "Filter by direction: ingress or egress"
+        },
+        {
+          "name": "marker",
+          "location": "query",
+          "required": false,
+          "description": "The id of the last item of the previous page"
+        },
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "description": "Page size (a positive number)"
         }
       ],
       "description": "List security group rules."
@@ -1250,7 +1277,7 @@
           "name": "security_group_id",
           "location": "body",
           "required": true,
-          "description": "Security group id from security-groups-list"
+          "description": "Security group id from list_security_groups"
         },
         {
           "name": "direction",
@@ -1318,7 +1345,7 @@
           "name": "rule_id",
           "location": "path",
           "required": true,
-          "description": "Rule id from security-rules-list"
+          "description": "Rule id from list_security_group_rules"
         }
       ],
       "description": "Delete a security group rule."
@@ -1333,7 +1360,7 @@
           "name": "resource_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list (the metrics resource id)"
+          "description": "Server id from list_servers (the metrics resource id)"
         }
       ],
       "description": "List metrics of a server (gnocchi): metric names like cpu.util, memory.usage with archive policies."
@@ -1348,13 +1375,13 @@
           "name": "resource_id",
           "location": "path",
           "required": true,
-          "description": "Server id from servers-list"
+          "description": "Server id from list_servers"
         },
         {
           "name": "metric_name",
           "location": "path",
           "required": true,
-          "description": "Metric name from metrics-list, for example cpu"
+          "description": "Metric name from list_server_metrics, for example cpu"
         },
         {
           "name": "start",
@@ -1376,6 +1403,185 @@
         }
       ],
       "description": "Measures of a server metric: timestamps and values for the period."
+    },
+    {
+      "api": "compute",
+      "name": "flavors.get",
+      "method": "GET",
+      "path": "/v2.1/flavors/{flavor_id}",
+      "params": [
+        {
+          "name": "flavor_id",
+          "location": "path",
+          "required": true,
+          "description": "Flavor id from list_flavors"
+        }
+      ],
+      "description": "Show one flavor: vCPUs, RAM, disk."
+    },
+    {
+      "api": "compute",
+      "name": "availability-zones.list",
+      "method": "GET",
+      "path": "/v2.1/os-availability-zone",
+      "params": [],
+      "description": "List availability zones of the compute service and whether they are available."
+    },
+    {
+      "api": "compute",
+      "name": "limits.get",
+      "method": "GET",
+      "path": "/v2.1/limits",
+      "params": [],
+      "description": "Show the compute quotas of the project and how much of them is used (absolute limits)."
+    },
+    {
+      "api": "compute",
+      "name": "servers.interfaces",
+      "method": "GET",
+      "path": "/v2.1/servers/{server_id}/os-interface",
+      "params": [
+        {
+          "name": "server_id",
+          "location": "path",
+          "required": true,
+          "description": "Server id from list_servers"
+        }
+      ],
+      "description": "List the network interfaces (ports) of a server with their fixed IPs and MAC addresses."
+    },
+    {
+      "api": "compute",
+      "name": "keypairs.get",
+      "method": "GET",
+      "path": "/v2.1/os-keypairs/{keypair_name}",
+      "params": [
+        {
+          "name": "keypair_name",
+          "location": "path",
+          "required": true,
+          "description": "Keypair name from list_keypairs"
+        }
+      ],
+      "description": "Show one SSH keypair: name, fingerprint and public key."
+    },
+    {
+      "api": "volume",
+      "name": "volume-types.list",
+      "method": "GET",
+      "path": "/v3/types",
+      "params": [],
+      "description": "List volume types available for new volumes."
+    },
+    {
+      "api": "network",
+      "name": "networks.get",
+      "method": "GET",
+      "path": "/v2.0/networks/{network_id}",
+      "params": [
+        {
+          "name": "network_id",
+          "location": "path",
+          "required": true,
+          "description": "Network id from list_networks"
+        }
+      ],
+      "description": "Show one network."
+    },
+    {
+      "api": "network",
+      "name": "subnets.get",
+      "method": "GET",
+      "path": "/v2.0/subnets/{subnet_id}",
+      "params": [
+        {
+          "name": "subnet_id",
+          "location": "path",
+          "required": true,
+          "description": "Subnet id from list_subnets"
+        }
+      ],
+      "description": "Show one subnet."
+    },
+    {
+      "api": "network",
+      "name": "ports.get",
+      "method": "GET",
+      "path": "/v2.0/ports/{port_id}",
+      "params": [
+        {
+          "name": "port_id",
+          "location": "path",
+          "required": true,
+          "description": "Port id from list_ports"
+        }
+      ],
+      "description": "Show one port."
+    },
+    {
+      "api": "network",
+      "name": "routers.get",
+      "method": "GET",
+      "path": "/v2.0/routers/{router_id}",
+      "params": [
+        {
+          "name": "router_id",
+          "location": "path",
+          "required": true,
+          "description": "Router id from list_routers"
+        }
+      ],
+      "description": "Show one router."
+    },
+    {
+      "api": "network",
+      "name": "floatingips.get",
+      "method": "GET",
+      "path": "/v2.0/floatingips/{floatingip_id}",
+      "params": [
+        {
+          "name": "floatingip_id",
+          "location": "path",
+          "required": true,
+          "description": "Floating IP id from list_floating_ips"
+        }
+      ],
+      "description": "Show one floating IP."
+    },
+    {
+      "api": "network",
+      "name": "floatingips.disassociate",
+      "method": "PUT",
+      "path": "/v2.0/floatingips/{floatingip_id}",
+      "params": [
+        {
+          "name": "floatingip_id",
+          "location": "path",
+          "required": true,
+          "description": "Floating IP id from list_floating_ips"
+        }
+      ],
+      "body_template": {
+        "floatingip": {
+          "port_id": null
+        }
+      },
+      "description": "Detach a floating IP from its port; the address stays allocated to the project."
+    },
+    {
+      "api": "network",
+      "name": "security-groups.get",
+      "method": "GET",
+      "path": "/v2.0/security-groups/{security_group_id}",
+      "params": [
+        {
+          "name": "security_group_id",
+          "location": "path",
+          "required": true,
+          "description": "Security group id from list_security_groups"
+        }
+      ],
+      "description": "Show one security group with its rules."
     }
   ]
 }
